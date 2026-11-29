@@ -110,8 +110,10 @@ pre-push:
     python-tests:
       name: Python tests (only those the pushed commits can reach)
       glob: "python/**/*.py"
-      run: bash .lefthook/scripts/python-tests.sh
+      # loregarden capacity (managed): runs the command after `--` holding the host footprint recorded for it; install-workspace-hooks.sh rewrites this line
+      run: bash /Users/jacobbrandt/workspace/loregarden/.lefthook/scripts/capacity-run.sh "pre-push python-tests" --workspace lore-eden --push-command python-tests -- bash .lefthook/scripts/python-tests.sh
     gates-tests:
       name: Gate library tests (whole suite)
       glob: "gates/**/*.py"
-      run: bash .lefthook/scripts/gates-tests.sh
+      # loregarden capacity (managed): runs the command after `--` holding the host footprint recorded for it; install-workspace-hooks.sh rewrites this line
+      run: bash /Users/jacobbrandt/workspace/loregarden/.lefthook/scripts/capacity-run.sh "pre-push gates-tests" --workspace lore-eden --push-command gates-tests -- bash .lefthook/scripts/gates-tests.sh

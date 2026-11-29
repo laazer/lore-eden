@@ -314,6 +314,12 @@ class TestEveryHookCommandNamesSomethingThatExists:
             for token in run.split():
                 if "/" not in token or token.startswith("{"):
                     continue
+                # An absolute path is another checkout on the operator's machine
+                # (loregarden's capacity-run.sh wrapping a pre-push command), absent
+                # on CI; loregarden's `install-workspace-hooks.sh --check` owns it.
+                # The command after its `--` is still checked here.
+                if token.startswith("/"):
+                    continue
                 if not (root / token).exists():
                     missing.append(f"{stage}.{name} -> {token}")
 
