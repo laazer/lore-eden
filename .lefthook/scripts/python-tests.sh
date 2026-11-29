@@ -72,9 +72,21 @@ fi
 
 cd "$PY_ROOT"
 
+# Under loregarden's capacity queue the grant names how many workers this run
+# may use. xdist is a dev dependency; a venv synced without it runs serially,
+# and says so, rather than failing the push on an unknown -n.
+workers=()
+if [ -n "${LOREGARDEN_CAPACITY_WORKERS:-}" ]; then
+  if "$RUN" -c "import xdist" 2>/dev/null; then
+    workers=(-n "$LOREGARDEN_CAPACITY_WORKERS")
+  else
+    echo "pre-push: pytest-xdist missing from python/.venv (uv sync --extra dev); running serially" >&2
+  fi
+fi
+
 if [ -z "$TARGETS" ]; then
   echo "pre-push: full pytest run — ${REASON:-selection unavailable}"
-  exec "$RUN" -m pytest -q
+  exec "$RUN" -m pytest -q "${workers[@]+"${workers[@]}"}"
 fi
 
 FILES=()
@@ -92,4 +104,4 @@ done <<< "$TARGETS"
 
 echo "pre-push: pytest on ${#FILES[@]} test file(s) reaching the pushed changes:"
 printf '  %s\n' "${FILES[@]}"
-exec "$RUN" -m pytest -q "${FILES[@]}"
+exec "$RUN" -m pytest -q "${workers[@]+"${workers[@]}"}" "${FILES[@]}"
