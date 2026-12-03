@@ -34,7 +34,8 @@ import re
 from dataclasses import dataclass
 from typing import Protocol
 
-from lore_eden.agents import BridgeOutcome, TimeoutKind
+from lore_eden.agents import BridgeOutcome
+from lore_eden.execution import TimeoutKind
 from lore_eden.workflow.models import StageOutcome
 
 #: The default marker. Anchored to a line start so prose *about* the contract —

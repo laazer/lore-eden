@@ -84,4 +84,15 @@ def make_instances_router(provider: Callable[[], InstanceManager]) -> APIRouter:
         with _as_http():
             manager.stop(instance_id, keep_data=keep_data)
 
+    @router.post("/{instance_id}/forget", status_code=status.HTTP_204_NO_CONTENT)
+    def forget_instance(manager: Manager, instance_id: str) -> None:
+        """Remove the record and nothing else — a POST, not a flag on DELETE.
+
+        DELETE stops the process; this signals nothing, and the two must not
+        be reachable by the same request with a flag set differently. It is
+        the only way to clear a row whose identity cannot be proved.
+        """
+        with _as_http():
+            manager.forget(instance_id)
+
     return router

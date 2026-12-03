@@ -35,6 +35,26 @@ def test_configured_helpers_enable_their_rules(repo):
     assert rules.mid_dot_helper == "myapp.dot_line.Dot"
 
 
+def test_surfacing_calls_defaults_to_empty(repo):
+    """Empty means "only the universal names", which is right for a repo with
+    no reporting helper of its own."""
+    assert load_house_rules(repo.root).surfacing_calls == []
+
+
+def test_surfacing_calls_is_read_as_a_list(repo):
+    repo.write(".lore-eden-gates.json", json.dumps({"surfacing_calls": ["emit_error", "notify"]}))
+    assert load_house_rules(repo.root).surfacing_calls == ["emit_error", "notify"]
+
+
+@pytest.mark.parametrize("value", ["emit_error", [3], [""], {"a": "b"}])
+def test_a_malformed_surfacing_calls_raises(repo, value):
+    """A bare string is the plausible mistake, and reading it as a list would
+    turn it into six one-letter helper names that match nothing."""
+    repo.write(".lore-eden-gates.json", json.dumps({"surfacing_calls": value}))
+    with pytest.raises(HouseRulesError, match="list of non-empty names"):
+        load_house_rules(repo.root)
+
+
 def test_unknown_key_raises_rather_than_being_ignored(repo):
     """A typo'd key that silently disabled a gate is the failure mode this
     library exists to remove, so it must not be tolerated in its own config."""

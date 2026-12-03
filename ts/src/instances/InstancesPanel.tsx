@@ -41,6 +41,22 @@ export function InstancesPanel({
 }: InstancesPanelProps): React.ReactElement {
   const state = useInstances(client, options);
   const [actionError, setActionError] = React.useState<string | null>(null);
+  // The id this operator just cleared, so focus can be put somewhere when the
+  // control it would return to unmounts with the row. Keyed on that id and not
+  // on "the list got shorter": a row another window dismissed, or the agent
+  // over MCP, must not pull the keyboard out of whatever is being typed here.
+  const [cleared, setCleared] = React.useState<string | null>(null);
+  const refreshRef = React.useRef<HTMLButtonElement>(null);
+
+  // An effect on the listing rather than the promise's `.then()`: at the point
+  // the write settles the refreshed list has not rendered yet, so the row is
+  // still mounted and the question "is it gone?" has no answer.
+  React.useEffect(() => {
+    if (cleared === null || state.listing === null) return;
+    if (state.listing.instances.some((instance) => instance.id === cleared)) return;
+    refreshRef.current?.focus();
+    setCleared(null);
+  }, [cleared, state.listing]);
 
   const report = useCallback(
     (title: string, error: unknown) => {
@@ -64,7 +80,23 @@ export function InstancesPanel({
   const stop = useCallback(
     (instance: InstanceView) => {
       setActionError(null);
-      state.stop(instance.id).catch((error: unknown) => report(`Could not stop ${instance.name}`, error));
+      state.stop(instance.id).then(
+        () => setCleared(instance.id),
+        (error: unknown) => report(`Could not stop ${instance.name}`, error),
+      );
+    },
+    [state, report],
+  );
+
+  const forget = useCallback(
+    (instance: InstanceView) => {
+      setActionError(null);
+      state.forget(instance.id).then(
+        () => setCleared(instance.id),
+        // Never a silent close: a dialog that just vanished would leave the
+        // operator believing the record was cleared.
+        (error: unknown) => report(`Could not forget ${instance.name}`, error),
+      );
     },
     [state, report],
   );
@@ -79,7 +111,7 @@ export function InstancesPanel({
     <section className="le-instances" aria-labelledby="le-instances-heading" aria-busy={state.loading}>
       <header className="le-instances__header">
         <h2 id="le-instances-heading">{heading}</h2>
-        <Button variant="ghost" size="sm" onClick={() => void state.refresh()}>
+        <Button ref={refreshRef} variant="ghost" size="sm" onClick={() => void state.refresh()}>
           Refresh
         </Button>
       </header>
@@ -125,6 +157,7 @@ export function InstancesPanel({
               client={client}
               stopping={state.stopping.has(instance.id)}
               onStop={stop}
+              onForget={forget}
             />
           ))}
         </ul>

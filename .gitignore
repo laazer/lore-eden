@@ -22,3 +22,9 @@ coverage.xml
 
 # Test profiles, written on request by lore_eden.testing.pytest_profile
 .profile/
+
+# Loregarden's per-ticket scratch tree: handoff YAML exported for its own gate to
+# read. Control-plane state, not this repository's — the same line is in
+# loregarden's .gitignore. Untracked and unignored, it trips the handoff gate
+# ("recorded paths are uncommitted") on every ticket branch.
+.loregarden/

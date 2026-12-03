@@ -74,12 +74,23 @@ class TestUnconfiguredWithCalls:
 
     def test_this_is_distinguishable_from_having_no_calls(self, repo, tmp_path):
         # The whole point. Both were `skipped` before.
+        #
+        # Asserted on the two *verdicts* rather than on the bare word
+        # "unscrubbed", which stopped separating them once the clean line
+        # started naming its counts (`0 unscrubbed call(s)`) —
+        # lor-shared-groundwork-186. That line is the same change the word was
+        # standing in for: a zero that says what it counted, rather than a
+        # silence a reader has to interpret. So the distinction this test is
+        # about is stronger than before, and it is the verdict that carries it.
         repo.write("app/service.py", RAW_CALL)
         with_calls = out(run(repo))
         repo.write("app/service.py", "VALUE = 1\n")
         without = out(run(repo))
         assert with_calls != without
-        assert "unscrubbed" in with_calls and "unscrubbed" not in without
+        assert "1 unscrubbed git subprocess call(s)" in with_calls, with_calls
+        assert "no chokepoint to route them through" in with_calls, with_calls
+        assert "0 unscrubbed call(s)" in without, without
+        assert "chokepoint" not in without, without
 
 
 class TestConfiguredStillEnforces:
