@@ -127,10 +127,13 @@ the work was done — an agent that misread the task or ran out of context exits
 after saying so politely. The default reader requires the agent to report a
 verdict, and rejects anything it cannot read one from.
 
-`lore_eden.agents` supervises a CLI agent as a subprocess: `ProcessSupervisor`
-enforces an idle timeout distinctly from a hard one (a silent agent and a slow
-agent are different problems), and `PermissionBridge` turns the agent's
-tool-permission prompts into decisions a host can approve, deny, or defer.
+`lore_eden.agents` drives a CLI agent and answers what it asks for:
+`PermissionBridge` turns the agent's tool-permission prompts into decisions a
+host can approve, deny, or defer. **Where** the turn runs is
+`lore_eden.execution`'s business — `TurnSupervisor` enforces an idle timeout
+distinctly from a hard one (a silent agent and a slow agent are different
+problems) over an execution backend, which may be a child process on this
+machine or a container somewhere else.
 
 ## Local instances
 

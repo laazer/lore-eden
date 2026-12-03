@@ -23,6 +23,7 @@ from lore_eden.instances import (
 )
 from lore_eden.instances import manager as manager_module
 from lore_eden.instances.tools import instance_tools, launch_instance
+from lore_eden.supervision import Liveness
 
 IDLE = timedelta(minutes=30)
 
@@ -102,7 +103,7 @@ def test_an_idle_instance_is_stopped_and_its_record_kept_with_the_reason(
     assert [stop.id for stop in sweep.stopped] == [instance_id]
     assert sweep.stopped[0].idle_seconds == int((IDLE + timedelta(seconds=1)).total_seconds())
     assert sweep.failed == []
-    assert not instance_manager.registry.is_alive(record)
+    assert instance_manager.registry.liveness(record).liveness is Liveness.DEAD
     view = instance_manager.get(instance_id)
     assert view.state == InstanceState.EXITED
     assert view.idle_stopped_at == now

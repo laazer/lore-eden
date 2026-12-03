@@ -31,7 +31,11 @@ from dataclasses import dataclass
 from sqlalchemy import text
 from sqlmodel import Session
 
-from lore_eden.store.migration_utils import table_columns, table_exists
+from lore_eden.store.migration_utils import (
+    add_columns_if_missing,
+    table_columns,
+    table_exists,
+)
 
 
 @dataclass(frozen=True)
@@ -139,6 +143,75 @@ def _0006_create_usage_table(session: Session) -> None:
     UsageRow.metadata.create_all(session.get_bind(), tables=[UsageRow.__table__])
 
 
+def _0007_create_capacity_tables(session: Session) -> None:
+    """The capacity ledger's two tables: the pool totals and the lease records.
+
+    Guarded by ``create_all``, which creates only what is missing, so this is
+    re-runnable like every other entry here.
+
+    The ledger is one board for one machine, and a second host implementing
+    ``lore_eden.capacity.CapacityLedgerStore`` over the same database shares
+    these two tables — which is why the instants in them are ISO-8601 text
+    rather than DATETIME columns. See the note above ``CapacityPoolRow``.
+    """
+    from lore_eden.store.sql import CapacityLeaseRow, CapacityPoolRow  # noqa: F401
+
+    CapacityPoolRow.metadata.create_all(
+        session.get_bind(),
+        tables=[CapacityPoolRow.__table__, CapacityLeaseRow.__table__],
+    )
+
+
+def _0008_leases_carry_their_shares(session: Session) -> None:
+    """The amounts a divisible domain needs: the floor, the grant, the settlement.
+
+    ``add_columns_if_missing``, **not** ``metadata.create_all``. ``create_all``
+    creates missing *tables* and never a missing column, so an install that ran
+    ``0007`` months ago would get nothing from it and every read of the new
+    columns would fail — the failure mode that makes this the one entry in the
+    ladder worth a docstring about which helper it uses.
+
+    No ``NOT NULL`` and no ``DEFAULT`` on the four nullable amounts. Per
+    SQLite's ``ALTER TABLE`` contract that is O(1) with no backfill, and
+    existing rows read the columns as ``NULL`` — which is the correct reading.
+    A lease written before settlement existed was never settled, and a grant
+    recorded before the field existed was the full request; ``0.0`` would say
+    both of them were nothing.
+
+    ``minimum_*`` is a floor and ``0`` genuinely means *no floor*, so those two
+    carry the default the model does.
+    """
+    add_columns_if_missing(
+        session,
+        "lore_eden_capacity_leases",
+        {
+            "minimum_cpus": (
+                "ALTER TABLE lore_eden_capacity_leases "
+                "ADD COLUMN minimum_cpus FLOAT NOT NULL DEFAULT 0"
+            ),
+            "minimum_memory_mb": (
+                "ALTER TABLE lore_eden_capacity_leases "
+                "ADD COLUMN minimum_memory_mb INTEGER NOT NULL DEFAULT 0"
+            ),
+            "granted_cpus": (
+                "ALTER TABLE lore_eden_capacity_leases ADD COLUMN granted_cpus FLOAT"
+            ),
+            "granted_memory_mb": (
+                "ALTER TABLE lore_eden_capacity_leases "
+                "ADD COLUMN granted_memory_mb INTEGER"
+            ),
+            "settled_cpus": (
+                "ALTER TABLE lore_eden_capacity_leases ADD COLUMN settled_cpus REAL"
+            ),
+            "settled_memory_mb": (
+                "ALTER TABLE lore_eden_capacity_leases "
+                "ADD COLUMN settled_memory_mb INTEGER"
+            ),
+        },
+    )
+    session.commit()
+
+
 #: In order. Append; never edit an entry that has shipped.
 MIGRATIONS: tuple[Migration, ...] = (
     Migration("0001", "Create the cursor and run tables", _0001_create_cursors_and_runs),
@@ -147,6 +220,12 @@ MIGRATIONS: tuple[Migration, ...] = (
     Migration("0004", "Create the work-item tables", _0004_create_work_item_tables),
     Migration("0005", "Create the ledger table", _0005_create_ledger_table),
     Migration("0006", "Create the usage table", _0006_create_usage_table),
+    Migration("0007", "Create the capacity ledger tables", _0007_create_capacity_tables),
+    Migration(
+        "0008",
+        "Capacity leases carry their floor, their grant and their settlement",
+        _0008_leases_carry_their_shares,
+    ),
 )
 
 
