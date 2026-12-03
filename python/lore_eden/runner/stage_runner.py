@@ -30,12 +30,16 @@ from lore_eden.agents import (
     BridgeOutcome,
     CliAdapter,
     InvocationRequest,
+    LaunchPolicySource,
     PermissionBridge,
     PromptContext,
     build_invocation,
     build_user_message,
     write_prompt_file,
 )
+from lore_eden.agents.invocation import SYSTEM_PROMPT_KEY
+from lore_eden.execution.protocols import ExecutionBackend
+from lore_eden.execution.records import StagedPaths, TurnPayload
 from lore_eden.runner.registry import AgentBinding, AgentRegistry, AgentResolution
 from lore_eden.runner.report import ExplicitReportReader, ReportReader, StageReport
 from lore_eden.workflow.dispatch import DispatchResult, advance, block, start
@@ -97,6 +101,16 @@ class StageRunner:
     #: Builds the bridge. Injected so a test can run a fake agent.
     make_bridge: Callable[..., PermissionBridge] | None = None
     permission_mode: str = ""
+    #: Forwarded to every bridge this runner builds, untouched. `None` by
+    #: default, not `LaunchPolicy()`: defaulting it would start stripping for
+    #: every existing host that never asked for it — a behaviour change dressed
+    #: as a forward.
+    launch_policy: LaunchPolicySource | None = None
+    #: Where turns run. ``None`` means this host's own filesystem is the
+    #: staging area and the supervisor picks the local backend — which is what
+    #: every existing host already had. A host that hands one in gets its
+    #: payload staged wherever that backend puts it.
+    backend: ExecutionBackend | None = None
 
     def stage(self, key: str) -> WorkflowStageDef:
         for definition in self.stages:
@@ -150,7 +164,7 @@ class StageRunner:
             prompt, self.prompt_dir / f"{cursor.item_id}-{definition.key}.md"
         )
 
-        bridge_outcome = self._run_agent(binding, prompt, prompt_file)
+        bridge_outcome = self._run_agent(binding, prompt, self._stage(prompt, prompt_file))
         report = self.reader.read(bridge_outcome)
 
         gate_result: GateRunResult | None = None
@@ -188,15 +202,29 @@ class StageRunner:
             dispatch=dispatch,
         )
 
+    def _stage(self, prompt: str, prompt_file: Path) -> StagedPaths:
+        """Put the system prompt where the turn will read it.
+
+        Through the backend when there is one, because a turn in a container or
+        on another host cannot read a path this process wrote. With no backend
+        the host's own filesystem *is* the staging area — the prompt file is
+        already written, and naming it is exactly what the local backend would
+        have done.
+        """
+        if self.backend is not None:
+            return self.backend.stage(TurnPayload(files={SYSTEM_PROMPT_KEY: prompt}))
+        return StagedPaths(paths={SYSTEM_PROMPT_KEY: str(prompt_file)})
+
     def _run_agent(
-        self, binding: AgentBinding, prompt: str, prompt_file: Path
+        self, binding: AgentBinding, prompt: str, staged: StagedPaths
     ) -> BridgeOutcome:
         invocation = build_invocation(
             InvocationRequest(
                 adapter=self.adapter,
                 workspace_root=self.workspace_root,
                 prompt=prompt,
-                prompt_file=prompt_file,
+                system_prompt=prompt,
+                staged=staged,
                 model=binding.model,
                 effort=binding.effort,
                 interactive=self.interactive,
@@ -213,6 +241,9 @@ class StageRunner:
             env_overlay=dict(invocation.env),
             policy=binding.policy,
             idle_timeout=binding.idle_timeout,
+            launch_policy=self.launch_policy,
+            backend=self.backend,
+            staged=staged,
         )
         # A bridged session receives the instruction as a stream-json user
         # message over stdin; print mode already carries it as an argument. An

@@ -18,6 +18,7 @@ from lore_eden.instances import (
     InstanceManager,
     TemplateCatalog,
     TemplateParam,
+    reaping_instance_manager,
     register_instance_tools,
     register_self,
 )
@@ -177,7 +178,9 @@ def wide_tools(instance_registry: FileInstanceRegistry, tmp_path: Path) -> ToolR
             )
         )
     registry = ToolRegistry()
-    register_instance_tools(registry, lambda: InstanceManager(instance_registry, catalog), prefix="demo_")
+    register_instance_tools(
+        registry, lambda: reaping_instance_manager(instance_registry, catalog), prefix="demo_"
+    )
     return registry
 
 

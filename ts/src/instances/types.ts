@@ -8,7 +8,20 @@
 
 export type InstanceKind = 'server' | 'client';
 export type InstanceRole = 'main' | 'branch';
-export type InstanceState = 'starting' | 'ready' | 'stalled' | 'exited';
+export type InstanceState = 'starting' | 'ready' | 'stalled' | 'exited' | 'unknown';
+
+/**
+ * What the server says this caller may do with a row.
+ *
+ * Decided there and rendered here. The field it replaced — `managed: boolean` —
+ * was a permission flag in a world-readable JSON record, and a client that
+ * decided from one reproduced that defect a layer up. Reading a log is not in
+ * here: `log_path !== null` is data, not permission.
+ */
+export type InstanceAction = 'stop' | 'forget';
+
+/** Who wrote the record. Provenance, never read to decide what may be done. */
+export type RegistrationSource = 'launcher' | 'self';
 
 export interface InstanceView {
   id: string;
@@ -18,7 +31,18 @@ export interface InstanceView {
   role: InstanceRole;
   template: string | null;
   pid: number;
-  managed: boolean;
+  registration: RegistrationSource;
+  /** What this caller may do. The row renders exactly these and nothing else. */
+  actions: InstanceAction[];
+  /** Why there is no Stop, when there is not. */
+  no_stop_reason: string | null;
+  /**
+   * Why liveness could not be proved, set only for the `unknown` state.
+   *
+   * Never `last_error`, which means why the instance *failed*: a probe that
+   * cannot answer is not a failure of the instance, and may well be running.
+   */
+  liveness_detail: string | null;
   host: string;
   port: number;
   url: string;

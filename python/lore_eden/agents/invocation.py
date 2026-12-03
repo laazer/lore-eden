@@ -25,6 +25,12 @@ The knowledge encoded here, which cost the source project real debugging:
   will read.
 - **Effort is not a flag everywhere.** `claude` takes `--effort`; `cursor` folds
   it into the model id; `codex` takes neither.
+- **A system prompt is passed as a file, and a file is a shared filesystem.**
+  `claude` prefers `--append-system-prompt-file` to an argument, because a long
+  prompt on the command line hits the argument length limit. So the request
+  carries the prompt's **text** and the *backend* says where it staged it: the
+  flag is emitted against the staged path, and asking for one that was never
+  staged raises rather than building a command that fails inside the turn.
 
 What is *not* here: which model to use, which tools to grant, which MCP servers
 to attach. Those are the host's decisions, and they arrive as parameters.
@@ -39,6 +45,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+
+from lore_eden.execution.records import StagedPaths
 
 
 class CliAdapter(str, Enum):
@@ -60,6 +68,10 @@ class UnsupportedInvocationError(ValueError):
     """The adapter cannot do what was asked — raised rather than approximated."""
 
 
+#: The logical name a staged system prompt is filed under. One name, so the
+#: builder and whatever staged the payload agree without a second convention.
+SYSTEM_PROMPT_KEY = "system-prompt"
+
 #: Default executable per adapter. Overridable per call.
 DEFAULT_BINARIES: dict[CliAdapter, str] = {
     CliAdapter.CLAUDE: "claude",
@@ -71,7 +83,7 @@ DEFAULT_BINARIES: dict[CliAdapter, str] = {
 
 @dataclass(frozen=True)
 class CliInvocation:
-    """A command ready to hand to :class:`~lore_eden.agents.ProcessSupervisor`."""
+    """A command ready to hand to :class:`lore_eden.execution.TurnSupervisor`."""
 
     argv: list[str]
     adapter: CliAdapter
@@ -102,8 +114,13 @@ class InvocationRequest:
     workspace_root: Path
     #: The instruction. Delivered as a file, an argument or stdin per adapter.
     prompt: str = ""
-    #: A file holding the system prompt. `claude` prefers this to an argument.
-    prompt_file: Path | None = None
+    #: The system prompt's **text**. Delivered as a file the backend staged,
+    #: never as a path this process happens to be able to read — that is the
+    #: shared-filesystem assumption a container or another host does not meet.
+    system_prompt: str = ""
+    #: Where the backend put the payload. ``system-prompt`` is the key this
+    #: module reads; anything else belongs to the caller.
+    staged: StagedPaths | None = None
     model: str = ""
     effort: str = ""
     #: Hold stdin open so permission requests can be answered. `claude` only.
@@ -190,8 +207,9 @@ def _claude_argv(request: InvocationRequest, binary: str) -> list[str]:
         argv.extend(["--permission-prompt-tool", "stdio"])
 
     argv.extend(["--add-dir", cwd])
-    if request.prompt_file is not None:
-        argv.extend(["--append-system-prompt-file", str(request.prompt_file)])
+    staged_prompt = _staged_system_prompt(request)
+    if staged_prompt:
+        argv.extend(["--append-system-prompt-file", staged_prompt])
     if request.model:
         argv.extend(["--model", request.model])
     if request.effort:
@@ -205,6 +223,25 @@ def _claude_argv(request: InvocationRequest, binary: str) -> list[str]:
     if not request.interactive and request.prompt:
         argv.append(request.prompt)
     return argv
+
+
+def _staged_system_prompt(request: InvocationRequest) -> str:
+    """The staged path for the system prompt, or empty when there is none.
+
+    Raises when a system prompt was asked for and nothing staged it — the same
+    rule this module already applies to `cursor-agent --input-format`. A
+    command built against a path nothing wrote fails obscurely inside the turn
+    instead, and the agent's own error names the flag rather than the staging.
+    """
+    staged = request.staged.paths.get(SYSTEM_PROMPT_KEY, "") if request.staged else ""
+    if staged:
+        return staged
+    if request.system_prompt:
+        raise UnsupportedInvocationError(
+            f"a system prompt was given but nothing staged {SYSTEM_PROMPT_KEY!r}; "
+            "stage the payload through the execution backend first."
+        )
+    return ""
 
 
 def apply_cursor_effort(model: str, effort: str) -> str:

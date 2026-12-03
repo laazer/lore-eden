@@ -6,9 +6,12 @@ the runner knows nothing about linters, and nothing about this repo's toolchain.
 
 from __future__ import annotations
 
+import ast
 import sys
+from pathlib import Path
 
 import pytest
+from lore_eden import git as git_module
 from lore_eden.workflow import (
     GateOutcome,
     GatesConfig,
@@ -20,6 +23,7 @@ from lore_eden.workflow import (
     transition_name,
 )
 from lore_eden.workflow import gates as gates_module
+from source_literals import code_string_literals, parse_module
 
 CONTEXT = {"transition": "draft_to_review", "from_stage": "draft", "to_stage": "review"}
 
@@ -165,16 +169,246 @@ def test_commands_run_in_the_given_repo_root(repo):
     assert run_gates(config, repo_root=repo, context=CONTEXT).ok is True
 
 
-def test_the_git_environment_is_scrubbed(repo, monkeypatch):
+# --- the environment a gate is handed --------------------------------------
+#
+# This module once carried its own four-name fork of
+# `lore_eden.git.GIT_LOCATION_ENV_VARS` and no `GIT_CONFIG_KEY_`/`VALUE_`
+# handling at all. The three tests below are written so that neither the fork
+# nor a re-fork under another name can come back: every variable name comes
+# from `lore_eden.git`, none is spelled out here, and the scrub is observed by
+# a real child process rather than by the presence of an import.
+
+#: Read from the module object, so the assertion follows the installed package.
+GATES_SOURCE = Path(gates_module.__file__)
+
+
+def git_boundary_names() -> list[str]:
+    """Every name a scrubbed child must not see, read from `lore_eden.git`.
+
+    The nine location variables plus one numbered config pair — a pair is what
+    makes `GIT_CONFIG_COUNT` dangerous, so the count without the pair would
+    prove only half of it.
+    """
+    pairs = [f"{prefix}0" for prefix in git_module.GIT_CONFIG_ENV_PREFIXES]
+    return [*git_module.GIT_LOCATION_ENV_VARS, *pairs]
+
+
+def test_no_git_boundary_variable_name_is_written_as_a_literal_in_the_module():
+    """The names belong to `lore_eden.git`; a literal here is a fork waiting to
+    drift, and this one already had.
+
+    Docstrings are exempt (see `docstring_nodes`) — saying in prose which
+    variables are scrubbed is good; defining the set from literals is the
+    defect. Checking literals rather than the absence of one tuple name means a
+    re-fork under any other name fails too.
+
+    Kept alongside the repo-wide rule in
+    `gates/lore_eden_gates/py_git_subprocess_check.py`, which is the authority
+    over *every* graded `.py` and so the only one that can see a fork land in a
+    file nobody has guarded. It does not replace this one: that rule is a
+    pre-commit hook, diff-scoped to touched lines, skippable with `--no-verify`,
+    and its whole-repository mode is a flag someone has to pass. This test runs
+    in the suite, on this file, on every change.
+    """
+    literals = set(code_string_literals(parse_module(GATES_SOURCE)))
+
+    for name in git_module.GIT_LOCATION_ENV_VARS:
+        assert name not in literals, f"{name} is a literal in {GATES_SOURCE.name}"
+    for prefix in git_module.GIT_CONFIG_ENV_PREFIXES:
+        assert prefix not in literals, f"{prefix} is a literal in {GATES_SOURCE.name}"
+
+
+def test_the_per_file_guard_records_why_the_repo_wide_rule_does_not_replace_it():
+    """Two checks now cover this, and the overlap is deliberate — in writing.
+
+    `gates/lore_eden_gates/py_git_subprocess_check.py` carries the repo-wide
+    literal rule: every graded `.py`, with the sanctioned definitions exempt by
+    name. It is a pre-commit hook, so it is diff-scoped and `--no-verify`
+    skips it, and its whole-repository mode is a flag someone has to pass. The
+    guard above runs in pytest on every change to this module instead. Neither
+    subsumes the other, and a reader finding both needs to be told which is
+    which rather than deleting one.
+    """
+    doc = test_no_git_boundary_variable_name_is_written_as_a_literal_in_the_module.__doc__ or ""
+    assert "py_git_subprocess_check" in doc, doc
+
+
+def test_the_scrub_delegates_rather_than_filtering_a_second_time():
+    """`scrubbed_git_env()` holds no filter of its own — it asks `lore_eden.git`.
+
+    The literal check above would still pass if this module imported the two
+    constants and looped over them here, and that shape is how the drift
+    happened: a second hand-rolled implementation of the scrub, which omitted
+    the config-prefix pass. A delegating one-liner cannot omit a pass.
+    """
+    scrub = next(
+        node
+        for node in ast.walk(parse_module(GATES_SOURCE))
+        if isinstance(node, ast.FunctionDef) and node.name == "scrubbed_git_env"
+    )
+    loops = [
+        node
+        for node in ast.walk(scrub)
+        if isinstance(node, (ast.For, ast.comprehension, ast.While))
+    ]
+
+    assert loops == [], "scrubbed_git_env() filters the environment itself"
+
+
+def test_every_git_boundary_variable_is_scrubbed_from_a_gates_child(repo, monkeypatch):
     """GIT_DIR overrides cwd. A gate aimed at the wrong repository examines
-    nothing and exits 0 — a pass over unread work."""
-    monkeypatch.setenv("GIT_DIR", "/somewhere/else/.git")
-    config = GatesConfig(
-        enabled=True,
-        commands=[python_command("import os,sys; sys.exit(1 if 'GIT_DIR' in os.environ else 0)")],
+    nothing and exits 0 — a pass over unread work.
+
+    The child prints the survivors and exits 0 **unconditionally**, and the
+    assertion is on stdout. It must not exit non-zero on a leak: `run_command`
+    maps an exec failure and a timeout to `UNAVAILABLE` with the same
+    `ok=False` a real failure carries, so a non-zero child cannot be told apart
+    from one that never ran — and a scrub test that cannot tell those apart
+    passes for the wrong reason the day the command stops launching.
+
+    `run_command`, not `run_gates`: `run_gates`' passing result carries only
+    `message` and drops the child's stdout.
+    """
+    names = git_boundary_names()
+    for name in names:
+        monkeypatch.setenv(name, "/somewhere/else/.git")
+    body = f"import os,sys; [print(n) for n in {names!r} if n in os.environ]; sys.exit(0)"
+
+    result = gates_module.run_command(python_command(body), repo)
+
+    assert result.outcome is GateOutcome.PASSED
+    assert result.stdout == ""
+
+
+def test_the_scrub_is_an_overlay_not_a_replacement(repo, monkeypatch):
+    """A gate still needs `PATH`, `HOME` and whatever else the host set: only
+    the variables that redirect git come out.
+
+    Mirrors `test_git.py::TestScrubbedEnv::test_it_is_an_overlay_not_a_replacement`,
+    one process further out — a scrub that handed the child an empty
+    environment would satisfy the leak test above and break every real gate.
+    """
+    probe = "LORE_EDEN_SCRUB_PROBE"
+    binding = git_module.GIT_LOCATION_ENV_VARS[0]
+    monkeypatch.setenv(probe, "kept")
+    monkeypatch.setenv(binding, "/somewhere/else/.git")
+    body = (
+        "import os,sys; "
+        f"print(os.environ.get({probe!r}, '<missing>')); "
+        "print(bool(os.environ.get('PATH'))); "
+        f"print({binding!r} in os.environ); "
+        "sys.exit(0)"
     )
 
-    assert run_gates(config, repo_root=repo, context=CONTEXT).ok is True
+    result = gates_module.run_command(python_command(body), repo)
+
+    assert result.outcome is GateOutcome.PASSED
+    assert result.stdout.splitlines() == ["kept", "True", "False"]
+
+
+def test_the_module_names_neither_boundary_constant():
+    """Delegation means it does not hold the set at all — not even by import.
+
+    `test_the_scrub_delegates_rather_than_filtering_a_second_time` looks for a
+    loop *inside* `scrubbed_git_env`. An implementation that imports the two
+    constants and filters in a module-level private helper has no loop inside
+    `scrubbed_git_env`, writes no name as a literal, and is the same second
+    hand-rolled scrub this ticket exists to delete — the one that drifted by
+    omitting a pass. A module that never names the constants cannot forget one
+    of them.
+    """
+    forbidden = {"GIT_LOCATION_ENV_VARS", "GIT_CONFIG_ENV_PREFIXES"}
+    spelled = set()
+    for node in ast.walk(parse_module(GATES_SOURCE)):
+        if isinstance(node, ast.Name):
+            spelled.add(node.id)
+        elif isinstance(node, ast.Attribute):
+            spelled.add(node.attr)
+        elif isinstance(node, ast.alias):
+            spelled.add(node.asname or node.name)
+
+    referenced = sorted(forbidden & spelled)
+
+    assert referenced == [], (
+        f"{GATES_SOURCE.name} rebuilds the scrub from {referenced} "
+        "instead of asking lore_eden.git for it"
+    )
+
+
+def test_the_module_no_longer_reads_the_ambient_environment_itself():
+    """`os.environ` was read in exactly one place, and that place now delegates.
+
+    A second reader of the ambient environment is a second scrub waiting to be
+    written. This is also the assertion behind AC1's `import os` clause: that
+    import existed only for the comprehension, so leaving it behind is a ruff
+    F401 — and reaching for `os.environ` again is how the comprehension comes
+    back.
+    """
+    tree = parse_module(GATES_SOURCE)
+    environ_reads = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Attribute) and node.attr == "environ"
+    ]
+    os_imports = [
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Import)
+        for alias in node.names
+        if alias.name == "os"
+    ]
+
+    assert environ_reads == [], f"{GATES_SOURCE.name} reads the environment itself"
+    assert os_imports == [], f"{GATES_SOURCE.name} still imports os (ruff F401)"
+
+
+def test_every_child_process_is_launched_with_an_explicit_env():
+    """The scrub protects whatever goes through it, which is one call today.
+
+    `run_command` is the module's only `subprocess` call site, so the behaviour
+    tests above cover every child it starts. Nothing holds that true: a second
+    launcher added for a transition script or a fixer, written without `env=`,
+    inherits the host's `GIT_DIR` and no existing test fails. This pins the
+    invariant rather than today's count.
+    """
+    calls = [
+        node
+        for node in ast.walk(parse_module(GATES_SOURCE))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "subprocess"
+    ]
+    unscrubbed = [
+        node.func.attr
+        for node in calls
+        if "env" not in {keyword.arg for keyword in node.keywords}
+    ]
+
+    assert calls, "no subprocess call site found — has the module been restructured?"
+    assert unscrubbed == [], f"subprocess.{unscrubbed} starts a child with the host env"
+
+
+def test_a_config_pair_outside_the_counted_range_is_scrubbed_too(repo, monkeypatch):
+    """The prefixes are scrubbed by prefix, not by walking `GIT_CONFIG_COUNT`.
+
+    `GIT_CONFIG_KEY_0` is the pair every other test sets, and an implementation
+    that reads `GIT_CONFIG_COUNT` and strips `range(count)` passes all of them.
+    git ignores a pair above its count — but this process is not the only
+    reader, and a stale high-index pair left in the environment is a key the
+    child may re-count once it sets its own `GIT_CONFIG_COUNT`. So: no count at
+    all, a two-digit index, and the bare prefix.
+    """
+    monkeypatch.delenv("GIT_CONFIG_COUNT", raising=False)
+    strays = ["GIT_CONFIG_KEY_10", "GIT_CONFIG_VALUE_10", "GIT_CONFIG_KEY_"]
+    for name in strays:
+        monkeypatch.setenv(name, "core.attributesFile")
+    body = f"import os,sys; [print(n) for n in {strays!r} if n in os.environ]; sys.exit(0)"
+
+    result = gates_module.run_command(python_command(body), repo)
+
+    assert result.outcome is GateOutcome.PASSED
+    assert result.stdout == ""
 
 
 def test_gates_can_run_is_honest_about_doing_nothing(repo):

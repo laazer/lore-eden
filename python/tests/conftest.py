@@ -15,10 +15,12 @@ import pytest
 from lore_eden.instances import (
     CommandTemplate,
     FileInstanceRegistry,
+    InstanceAction,
     InstanceKind,
-    InstanceManager,
+    ReapingInstanceManager,
     TemplateCatalog,
     TemplateParam,
+    reaping_instance_manager,
 )
 
 # Imported for its side effect: registering the table on SQLModel.metadata.
@@ -57,7 +59,9 @@ def instance_registry(tmp_path: Path) -> FileInstanceRegistry:
 
 
 @pytest.fixture
-def instance_manager(instance_registry: FileInstanceRegistry, tmp_path: Path) -> Iterator[InstanceManager]:
+def instance_manager(
+    instance_registry: FileInstanceRegistry, tmp_path: Path
+) -> Iterator[ReapingInstanceManager]:
     """A manager with one template, ``api``, launching `fake_instance_server.py`.
 
     Its ``mode`` parameter picks how the fake behaves. Everything launched is
@@ -82,8 +86,13 @@ def instance_manager(instance_registry: FileInstanceRegistry, tmp_path: Path) ->
             ready_timeout_seconds=15,
         )
     )
-    built = InstanceManager(instance_registry, catalog)
+    built = reaping_instance_manager(instance_registry, catalog)
     yield built
     for view in built.list().instances:
-        if view.managed:
+        # What may be stopped is what the server says may be stopped, not a
+        # flag read off the record. A row offering neither is forgotten, so a
+        # failing test cannot leave a record behind for the next one.
+        if InstanceAction.STOP in view.actions:
             built.stop(view.id)
+        else:
+            built.forget(view.id)

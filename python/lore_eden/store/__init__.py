@@ -21,6 +21,13 @@ so the interface has to exist before any schema does.
 
 Importing this package pulls in none of SQLModel; reach for
 ``lore_eden.store.sql`` explicitly when you want it.
+
+That is also where ``SqlCapacityStore`` is — the SQL implementation of
+:class:`lore_eden.capacity.CapacityLedgerStore`, beside its two rows and
+``configure_sqlite_for_capacity``. It is **not** re-exported here for the same
+reason ``migrations`` is not: the re-export *is* the import this barrel's
+docstring promises not to do, and a host metering a machine with no database
+installs none of it. ``lore_eden.capacity`` itself imports no driver at all.
 """
 
 from lore_eden.store.cursors import to_cursor_record, to_workflow_cursor

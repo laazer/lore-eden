@@ -30,6 +30,21 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlmodel import Session
 
+# Reached through the top-level `lore_eden.environment` leaf, and deliberately
+# not through the `lore_eden.agents` package: importing anything under `agents`
+# executes its `__init__`, which loads bridge/invocation/process and, through
+# `lore_eden.instances`, the whole supervision stack — 39 `lore_eden` modules for
+# one dataclass and two name lists, and one edge away from an import cycle the
+# day something under `instances` imports an MCP server. The leaf costs four, and
+# this module's total graph is pinned at thirteen by
+# `tests/test_health_import_graph.py`, which names the newcomer when it widens.
+from lore_eden.environment import (
+    DEFAULT_BOUNDARY_KEYS,
+    GIT_BOUNDARY_KEYS,
+    GIT_BOUNDARY_PREFIXES,
+    EnvironmentPolicy,
+    sanitize_environment,
+)
 from lore_eden.mcp.servers.models import McpServerRecord
 from lore_eden.mcp.servers.registry import parse_args
 
@@ -37,6 +52,34 @@ logger = logging.getLogger(__name__)
 
 #: A server that has not answered by now is not usable inside a run either.
 TIMEOUT_SECONDS = 8.0
+
+#: What a stdio server started by this checker is *not* told.
+#:
+#: Layer A's two defaults, because a child that finds `LORE_EDEN_INSTANCE_ID`
+#: already set declines to register itself and the checker's own record silently
+#: stands in for the server's.
+#:
+#: Plus git's location variables and its numbered config pairs, which is the
+#: deliberate choice at this site: `GIT_DIR` overrides `cwd`, and the `Popen`
+#: below passes no `cwd=` at all — so a child that shells out to git under an
+#: inherited `GIT_DIR`/`GIT_INDEX_FILE` operates on whatever repository the
+#: health-checking process was bound to, never on the one the server was
+#: configured against. The cost is a handshake-only child losing nine names it
+#: has no use for. The name lists are imported, never restated: a literal copy
+#: is a fork, and `lor-shared-groundwork-183` is this repo's record of what one
+#: costs.
+#:
+#: `credential_mode` stays `OFF`, and that is a correctness constraint rather
+#: than a default left alone. `_check_stdio` reads `auth_env_var` back out of the
+#: dict it just sanitized; under `SCRUB` any auth variable carrying a
+#: `TOKEN`/`KEY`/`SECRET`/`PASSWORD` segment — nearly all of them — is stripped,
+#: and the check then reports a correctly configured server as unset. Under CI,
+#: which is exactly where operators read health output, that turns the check
+#: into a false-negative generator.
+_CHILD_ENVIRONMENT_POLICY = EnvironmentPolicy(
+    boundary_keys=DEFAULT_BOUNDARY_KEYS + GIT_BOUNDARY_KEYS,
+    boundary_prefixes=GIT_BOUNDARY_PREFIXES,
+)
 
 #: How this checker identifies itself in the handshake. A server operator
 #: reading their logs should be able to tell who dialled them.
@@ -325,7 +368,11 @@ def _check_stdio(server: McpServerRecord) -> HealthResult:
     if not server.command:
         return HealthResult(ok=False, latency_ms=0, error="No command configured")
 
-    env = dict(os.environ)
+    # Looked up on the module when the check runs, not bound at import: the
+    # constant above is the decision, so it has to be the thing consulted.
+    env = sanitize_environment(os.environ, _CHILD_ENVIRONMENT_POLICY).env
+    # Read out of the sanitized dict, not out of `os.environ`: the checker
+    # cannot promise a child a variable it has deliberately withheld.
     if server.auth_env_var and not env.get(server.auth_env_var):
         return HealthResult(
             ok=False,

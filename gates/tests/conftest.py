@@ -18,6 +18,8 @@ import pytest
 GATES_DIR = Path(__file__).resolve().parent.parent / "lore_eden_gates"
 sys.path.insert(0, str(GATES_DIR))
 
+from precommit_git_diff import scrubbed_git_env  # noqa: E402 - sys.path is set up just above
+
 
 def run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
     """Git with the repo-binding variables scrubbed.
@@ -25,8 +27,12 @@ def run_git(args: list[str], cwd: Path) -> subprocess.CompletedProcess:
     Not optional hygiene: pytest may itself be running inside a hook or a
     worktree, where an inherited GIT_DIR beats ``cwd`` and every fixture repo
     silently becomes the outer checkout.
+
+    The scrub is the gates' own, imported rather than re-listed: a fixture
+    helper with a weaker scrub than the code it is testing builds repositories
+    the gates could not have built.
     """
-    env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+    env = scrubbed_git_env()
     env.setdefault("GIT_AUTHOR_NAME", "gate tests")
     env.setdefault("GIT_AUTHOR_EMAIL", "gates@example.invalid")
     env.setdefault("GIT_COMMITTER_NAME", "gate tests")
@@ -69,7 +75,7 @@ class Repo:
         to survive.
         """
         runner = ["node"] if script.endswith(".cjs") else [sys.executable]
-        env = {k: v for k, v in os.environ.items() if k not in ("GIT_DIR", "GIT_WORK_TREE")}
+        env = scrubbed_git_env()
         env.update(env_overlay or {})
         return subprocess.run(
             [*runner, str(GATES_DIR / script), *args],

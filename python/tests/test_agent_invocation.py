@@ -74,10 +74,16 @@ class TestClaudeFlags:
         argv = claude(prompt="go", model="opus", effort="high")
         assert argv[argv.index("--effort") + 1] == "high"
 
-    def test_prompt_file_rather_than_argument(self, tmp_path: Path) -> None:
-        target = tmp_path / "p.md"
-        argv = claude(prompt_file=target, prompt="go")
-        assert argv[argv.index("--append-system-prompt-file") + 1] == str(target)
+    def test_the_staged_system_prompt_rather_than_an_argument(self) -> None:
+        # Changed by lor-shared-groundwork-54, and the expected value moved
+        # with it: the flag used to carry a host path the caller happened to be
+        # able to read, which is a shared filesystem assumed. It now carries
+        # the path the *backend* staged the prompt's text at.
+        from lore_eden.execution.records import StagedPaths
+
+        staged = StagedPaths(paths={"system-prompt": "/tmp/lore-eden-abc"})
+        argv = claude(staged=staged, system_prompt="be brief", prompt="go")
+        assert argv[argv.index("--append-system-prompt-file") + 1] == "/tmp/lore-eden-abc"
 
     def test_tool_lists_are_comma_joined(self) -> None:
         argv = claude(prompt="go", allowed_tools=["Read", "Grep"], disallowed_tools=["Bash"])
