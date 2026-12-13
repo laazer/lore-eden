@@ -124,7 +124,7 @@ describe('R7 SearchMenu — the cap, at its edges', () => {
 });
 
 describe('R7 SearchMenu — asynchrony the ordering test does not reach', () => {
-  it('ignores a rejection that belongs to a superseded query', () => {
+  it('ignores a rejection that belongs to a superseded query', async () => {
     // R7.12 drops a stale *resolve*. A stale *reject* is the same race through
     // the other branch, and it is the worse failure: the operator sees `Could
     // not search.` over results that arrived fine. A per-query guard on the
@@ -143,16 +143,20 @@ describe('R7 SearchMenu — asynchrony the ordering test does not reach', () => 
     typeQuery(input, 'it');
     typeQuery(input, 'ite');
 
-    return act(async () => {
+    // Awaited rather than chained with `.then`. React's `act` returns a thenable
+    // of its own, and a `.then` hung off it resolves before the work inside
+    // settles — the assertions then run in a later test's DOM, where they throw
+    // an uncaught "found multiple elements" rather than failing this one.
+    await act(async () => {
       rejectOlder(new Error('the older query failed'));
       await older.catch(() => undefined);
-    }).then(() => {
-      expect(screen.queryByText('Could not search.')).not.toBeInTheDocument();
-      expect(screen.getAllByRole('option')).toHaveLength(2);
     });
+
+    expect(screen.queryByText('Could not search.')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('option')).toHaveLength(2);
   });
 
-  it('does not update state for a search that resolves after unmount', () => {
+  it('does not update state for a search that resolves after unmount', async () => {
     // A menu dismissed while its search is outstanding is the common case —
     // Escape, an outside click, a route change. React 19 logs no warning for a
     // post-unmount `setState`, so the only way this fails loudly is a spy on
@@ -168,13 +172,16 @@ describe('R7 SearchMenu — asynchrony the ordering test does not reach', () => 
 
     unmount();
 
-    return act(async () => {
+    await act(async () => {
       settle(searchOptions(3));
       await pending;
-    }).then(() => {
-      expect(errors).not.toHaveBeenCalled();
-      expect(screen.queryByRole('option')).not.toBeInTheDocument();
     });
+
+    expect(errors).not.toHaveBeenCalled();
+    // `queryAllByRole`, not `queryByRole`: the singular form throws on multiple
+    // matches instead of reporting them, so it turns a real regression here
+    // into an uncaught exception attributed to whatever ran next.
+    expect(screen.queryAllByRole('option')).toHaveLength(0);
   });
 
   it('never flashes the loading row for a synchronous search', () => {
@@ -196,10 +203,18 @@ describe('R7 SearchMenu — asynchrony the ordering test does not reach', () => 
     expect(screen.getAllByRole('option')).toHaveLength(3);
   });
 
-  it('keeps no loading row once a slow search has resolved', () => {
+  it('keeps no loading row once a slow search has resolved', async () => {
     // The timer's other end. A `setTimeout` that is started per keystroke and
     // never cleared paints `Searching…` 200ms after the results arrived — the
     // state the suite cannot see, because R7.7's promise never resolves.
+    //
+    // The resolve has to be awaited, not merely fired. A synchronous `act` does
+    // not drain the microtask queue — `.then` callbacks wait for the test's own
+    // task to finish — so resolving and then advancing the clock in one
+    // synchronous body runs the 200ms timer *before* the resolution it is
+    // supposed to have been cancelled by. That ordering is unreachable in a
+    // browser and no implementation can satisfy it; the first draft of this
+    // test asserted it anyway.
     vi.useFakeTimers();
     let settle: (options: SearchMenuOption[]) => void = () => undefined;
     const { input } = mountSearch(
@@ -210,7 +225,7 @@ describe('R7 SearchMenu — asynchrony the ordering test does not reach', () => 
     );
     typeQuery(input, 'it');
 
-    act(() => {
+    await act(async () => {
       settle(searchOptions(2));
     });
     act(() => {

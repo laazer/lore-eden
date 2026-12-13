@@ -25,7 +25,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { nextMenuIndex } from '../src/hooks/useMenuKeyboard';
 import { useDismissOnOutside, type MenuCloseReason } from '../src/hooks/useDismissOnOutside';
@@ -257,12 +257,26 @@ describe('R1 useDismissOnOutside — adversarial', () => {
     // A row that removes itself under the pointer — a deleted list item, a
     // closed pane — leaves the event target orphaned. `contains` is false for
     // it, so the menu must close rather than stay open over a gone surface.
+    //
+    // The node is detached *during dispatch* rather than before it. An event
+    // fired at a node that was never in the document propagates only to that
+    // node, so no `document` listener of any implementation can see it — the
+    // first draft of this test asserted a dismissal nothing could deliver. A
+    // capturing listener reaches `document` before the hook's bubble-phase one
+    // and removes the target there; the propagation path was computed at
+    // dispatch, so the hook still runs, with `event.target` now orphaned.
     const onDismiss = vi.fn();
     render(<DismissProbe open onDismiss={onDismiss} />);
     const orphan = document.createElement('button');
+    document.body.appendChild(orphan);
+    document.addEventListener('pointerdown', () => orphan.remove(), {
+      capture: true,
+      once: true,
+    });
 
     fireEvent.pointerDown(orphan);
 
+    expect(orphan.isConnected).toBe(false);
     expect(onDismiss).toHaveBeenCalledWith('outside');
   });
 
@@ -758,16 +772,19 @@ function renderCanvas(items: string[] = ['Cut', 'Copy']) {
     </div>,
   );
   screen.getByTestId('opener').focus();
-  return { ...view, region: screen.getByTestId('region') };
+  return {
+    ...view,
+    region: screen.getByTestId('region'),
+    // Counted after the render, not before it: Testing Library appends its own
+    // container to `document.body` and leaves it there until cleanup, so a
+    // baseline taken in `beforeEach` is one short for the whole test and no
+    // implementation could ever match it. What these tests are for is that the
+    // *portal* leaves nothing behind, which is this number returning to itself.
+    bodyChildren: document.body.childElementCount,
+  };
 }
 
 describe('R6 ContextMenu — adversarial', () => {
-  let bodyChildrenBefore = 0;
-
-  beforeEach(() => {
-    bodyChildrenBefore = document.body.childElementCount;
-  });
-
   it('does not dismiss itself on a pointerdown inside its own portalled panel', () => {
     // The spec calls this "the single most likely ContextMenu bug": a portalled
     // panel is not a DOM descendant of the component, so a naive
@@ -860,7 +877,7 @@ describe('R6 ContextMenu — adversarial', () => {
     // A portal host created on open and never removed accumulates one empty
     // <div> on `document.body` per right-click. Every role query stays green
     // because the nodes are empty; the page grows for the session's life.
-    const { region } = renderCanvas();
+    const { region, bodyChildren } = renderCanvas();
 
     for (let cycle = 0; cycle < 3; cycle += 1) {
       fireEvent.contextMenu(region, { clientX: 120, clientY: 240 });
@@ -869,21 +886,21 @@ describe('R6 ContextMenu — adversarial', () => {
       expect(screen.queryByRole('menu')).not.toBeInTheDocument();
     }
 
-    expect(document.body.childElementCount).toBe(bodyChildrenBefore);
+    expect(document.body.childElementCount).toBe(bodyChildren);
   });
 
   it('takes the portalled panel down when the component unmounts around it', () => {
     // A canvas that unmounts with its menu open — a route change, a closed tab —
     // must not leave a fixed-position panel on <body> with no owner. The portal
     // is the only reason this is reachable here and not in R5.
-    const { region, unmount } = renderCanvas();
+    const { region, unmount, bodyChildren } = renderCanvas();
     fireEvent.contextMenu(region, { clientX: 120, clientY: 240 });
     expect(screen.getByRole('menu')).toBeInTheDocument();
 
     unmount();
 
     expect(document.querySelector('[role="menu"]')).toBeNull();
-    expect(document.body.childElementCount).toBe(bodyChildrenBefore);
+    expect(document.body.childElementCount).toBe(bodyChildren);
   });
 
   it('dismisses on a window blur, which the portal does not exempt it from', () => {
@@ -905,12 +922,12 @@ describe('R6 ContextMenu — adversarial', () => {
     // heading-only panel covers, repeated here because ContextMenu's panel
     // mounts into the portal, where the empty check is easy to run against the
     // wrong root.
-    const { region } = renderCanvas([]);
+    const { region, bodyChildren } = renderCanvas([]);
 
     fireEvent.contextMenu(region, { clientX: 120, clientY: 240 });
 
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
-    expect(document.body.childElementCount).toBe(bodyChildrenBefore);
+    expect(document.body.childElementCount).toBe(bodyChildren);
   });
 });
 
