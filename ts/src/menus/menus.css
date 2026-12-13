@@ -1,0 +1,239 @@
+/*
+ * The one stylesheet the three menus share.
+ *
+ * Moved here from `components/OverflowMenu.css` — the stylesheet that component
+ * imported for a while without it existing. Nothing caught that: `tsc` does not
+ * resolve a `.css` import, vitest stubs one, and the organization gate reads
+ * TypeScript. It surfaced when a throwaway consumer ran a real bundler and
+ * failed on its first build, which is why `tests/assets.test.ts` now resolves
+ * every one of them.
+ *
+ * Values are tokens, published as custom properties by `ThemeProvider`.
+ *
+ * ## The motion budget
+ *
+ * One entrance, shared by all three panels, because a menu has exactly one
+ * state change worth animating: *this opened*. There is no exit animation —
+ * `ts/` has no `motion/react` dependency, so `AnimatePresence` is unavailable
+ * and adding a dependency is not this ticket's call. The roving focus ring gets
+ * no transition at all: it has to keep up with a held arrow key.
+ *
+ * The entrance is deliberately the last rule in this file, with the
+ * reduced-motion block above it. (These criteria are read off this file's own
+ * source text — jsdom applies no stylesheet — so a comment here must not quote
+ * the declarations a rule is forbidden to carry.)
+ */
+
+.overflow-menu {
+  position: relative;
+  display: inline-block;
+}
+
+.overflow-menu-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.overflow-menu-trigger:hover {
+  background: var(--surface-2);
+  transition: background-color var(--t-fast) var(--ease-out);
+}
+
+/* No transition here: the ring moves with a held arrow key and a fade would
+   lag behind the focus it is meant to report. */
+.overflow-menu-trigger:focus-visible,
+.overflow-menu-item:focus-visible,
+.search-menu-input:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: -2px;
+}
+
+.overflow-menu-panel,
+.search-menu-panel {
+  position: absolute;
+  z-index: 1;
+  min-inline-size: 12rem;
+  padding: var(--sp-1) 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  box-shadow: var(--sh-float);
+  animation: menu-enter var(--t-med) var(--ease-out);
+}
+
+/* `left`/`right`, spelled as the component spells them. Checked against the
+   `align` prop rather than assumed: writing `--start`/`--end` here would have
+   shipped exactly the defect this repo criticised in the source it extracted
+   from — a class name nothing emits, and a rule that never applies. */
+.overflow-menu-panel--left { inset-inline-start: 0; }
+.overflow-menu-panel--right { inset-inline-end: 0; }
+
+/* Positioned by the component against a measured anchor, so the panel must not
+   also be placed by this stylesheet. */
+.overflow-menu-panel--anchored {
+  position: fixed;
+  inset-inline-start: auto;
+  inset-inline-end: auto;
+}
+
+/* Portalled to `document.body`, so it sits above everything that would
+   otherwise clip it — a canvas pane with `overflow: hidden` being the case it
+   exists for. */
+.context-menu-panel {
+  z-index: 40;
+}
+
+.overflow-menu-section + .overflow-menu-section {
+  margin-block-start: var(--sp-1);
+  border-block-start: 1px solid var(--border);
+  padding-block-start: var(--sp-1);
+}
+
+.overflow-menu-section {
+  padding: var(--sp-1) var(--sp-3);
+  color: var(--dim);
+  font-family: var(--font-ui);
+  font-size: var(--fs-label);
+}
+
+.overflow-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  inline-size: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: none;
+  background: none;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease-out);
+}
+
+/* Keyed on the ARIA state, not on the `disabled` attribute the item no longer
+   carries — the attribute selector would match nothing and every disabled item
+   would highlight on hover. */
+.overflow-menu-item:hover:not([aria-disabled="true"]) {
+  background: var(--surface-2);
+  transition: background-color var(--t-fast) var(--ease-out);
+}
+
+/*
+ * Coloured, not faded.
+ *
+ * The half-opacity fade this replaces yields 4.31:1 on 13.5px `--fs-body` text
+ * over `--surface`, which fails WCAG AA (4.5:1) — and this item is now
+ * focusable, so an operator can land on it and is expected to read why it is
+ * off. `var(--dim)` at full opacity measures 5.02:1 dark and 4.84:1 light. Those three figures are
+ * arithmetic on the token values in `tokens/specs.ts`, not a reading off a
+ * rendered element; lor-what-new-108 owns that helper, and a rendered reading
+ * wins over this comment if the two disagree.
+ *
+ * The cursor stays: with neither the fade nor the attribute, it is the only
+ * pointer-level signal the item has left.
+ */
+.overflow-menu-item[aria-disabled="true"] {
+  color: var(--dim);
+  cursor: not-allowed;
+}
+
+.overflow-menu-item--danger {
+  color: var(--crit);
+}
+
+.search-menu {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.search-menu-input {
+  inline-size: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+}
+
+.search-menu-list {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+
+/* The strip that reports a newer answer is on its way, above a list that is
+   deliberately not blanked while it comes. */
+.search-menu-hint,
+.search-menu-note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--dim);
+  font-family: var(--font-ui);
+  font-size: var(--fs-label);
+}
+
+.search-menu-option {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease-out);
+}
+
+.search-menu-option:hover {
+  background: var(--surface-2);
+  transition: background-color var(--t-fast) var(--ease-out);
+}
+
+.search-menu-option.is-active {
+  background: var(--surface-2);
+}
+
+.search-menu-option-detail {
+  color: var(--dim);
+  font-size: var(--fs-label);
+}
+
+/*
+ * `ts/` has no app-wide reduced-motion rule, so this file carries its own — the
+ * per-file precedent is `chat/ChatLook.css:244`. Collapsed to a 1ms step rather
+ * than removed, so the panel still arrives rather than blinking into place
+ * mid-frame; the hardcoded duration is legal only inside this block.
+ */
+@media (prefers-reduced-motion: reduce) {
+  .overflow-menu-panel,
+  .search-menu-panel {
+    animation-duration: 1ms;
+  }
+}
+
+/* The one state change a menu has. Nothing may follow this block: `opacity` and
+   `transform` are the only properties any of these panels animates. */
+@keyframes menu-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
