@@ -962,6 +962,36 @@ describe('R6 ContextMenu', () => {
 
     expect(screen.queryByRole('menu')).not.toBeInTheDocument();
   });
+
+  it('closes and returns focus when an item in it is selected', () => {
+    // AC-1's ContextMenu clause: "an item selected return[s] focus to the
+    // trigger (for ContextMenu, to whatever element held focus when it
+    // opened)". The kit ships exactly one menu-item primitive, and a context
+    // menu is only consumable with items in it, so this is that select path.
+    const onSelect = vi.fn();
+    render(
+      <div>
+        <button type="button" data-testid="opener">
+          Opener
+        </button>
+        <ContextMenu
+          label="Canvas actions"
+          menu={<OverflowMenuItem onSelect={onSelect}>Cut</OverflowMenuItem>}
+        >
+          <div data-testid="target">canvas</div>
+        </ContextMenu>
+      </div>,
+    );
+    const opener = screen.getByTestId('opener');
+    opener.focus();
+    fireEvent.contextMenu(screen.getByTestId('target'), { clientX: 120, clientY: 240 });
+
+    fireEvent.click(screen.getByRole('menuitem'), { detail: 1 });
+
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(document.activeElement).toBe(opener);
+  });
 });
 
 // ---------------------------------------------------------------------------

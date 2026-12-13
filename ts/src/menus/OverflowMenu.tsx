@@ -1,8 +1,8 @@
-import { createContext, useContext, useRef, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 
 import { useAnchoredPanelPosition } from "../hooks/useAnchoredPanelPosition";
 import { useMenuPanel } from "../hooks/useMenuPanel";
-import type { MenuCloseReason } from "../hooks/useDismissOnOutside";
+import { MenuCloseContext, useMenuClose } from "./menuClose";
 import "./menus.css";
 
 /**
@@ -19,8 +19,6 @@ import "./menus.css";
  * context for no gain. Only `ContextMenu` portals, and only because a canvas
  * ancestor clips.
  */
-
-const MenuCloseContext = createContext<((reason: MenuCloseReason) => void) | null>(null);
 
 export function OverflowMenu({
   label,
@@ -89,7 +87,7 @@ export function OverflowMenuItem({
   title?: string;
   danger?: boolean;
 }) {
-  const close = useContext(MenuCloseContext);
+  const close = useMenuClose();
   return (
     <button
       type="button"

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 
 import { useAnchoredPanelPosition } from "../hooks/useAnchoredPanelPosition";
 import { useMenuPanel } from "../hooks/useMenuPanel";
+import { MenuCloseContext } from "./menuClose";
 import "./menus.css";
 
 /**
@@ -49,7 +50,7 @@ export function ContextMenu({
 }) {
   const regionRef = useRef<HTMLDivElement>(null);
   const [point, setPoint] = useState<{ x: number; y: number } | null>(null);
-  const { open, openMenu, panelProps, panelRef } = useMenuPanel({ dismissOnTab: true });
+  const { open, close, openMenu, panelProps, panelRef } = useMenuPanel({ dismissOnTab: true });
   // The widened anchor, both kinds through one hook. `point ?? regionRef` is the
   // whole of the two-route difference.
   const panelStyle = useAnchoredPanelPosition(open, point ?? regionRef, panelRef, {
@@ -71,14 +72,21 @@ export function ContextMenu({
       {children}
       {open
         ? createPortal(
-            <div
-              {...panelProps}
-              className="overflow-menu-panel overflow-menu-panel--anchored context-menu-panel"
-              style={panelStyle ?? { position: "fixed", visibility: "hidden" }}
-              aria-label={label}
-            >
-              {menu}
-            </div>,
+            // The same close context `OverflowMenu` provides, so the one
+            // menu-item primitive the kit ships works in either panel: an item
+            // selected here closes this menu and hands focus back to whatever
+            // held it when the right-click landed. Inside the portal, because
+            // the items are what the portal renders.
+            <MenuCloseContext.Provider value={close}>
+              <div
+                {...panelProps}
+                className="overflow-menu-panel overflow-menu-panel--anchored context-menu-panel"
+                style={panelStyle ?? { position: "fixed", visibility: "hidden" }}
+                aria-label={label}
+              >
+                {menu}
+              </div>
+            </MenuCloseContext.Provider>,
             document.body,
           )
         : null}
