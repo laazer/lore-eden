@@ -21,7 +21,7 @@ export * from './nav';
 export * from './query';
 export * from './controls';
 export * from './sockets';
-export { OverflowMenu, OverflowMenuItem, OverflowMenuSection } from './components/OverflowMenu';
+export * from './menus';
 export { TabView, TAB_DIVIDER, reconcileSelection } from './components/TabView';
 export type { TabDefinition, TabEntry, TabViewProps } from './components/TabView';
 export * from './instances';
