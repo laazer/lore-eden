@@ -970,3 +970,101 @@ describe('R8 menus.css — adversarial', () => {
     expect(disabledBlocks.map((m) => m[2]).join(' ')).toContain('not-allowed');
   });
 });
+
+// ---------------------------------------------------------------------------
+// AC1 — the keyboard model on the route that does not focus an item
+// ---------------------------------------------------------------------------
+
+/**
+ * Open with the pointer, then try to drive the menu from the keyboard.
+ *
+ * Every ring and Escape test in both files opens from the keyboard first, so
+ * focus is already inside the panel and the panel's own `onKeyDown` sees the
+ * press. R3.4 then asserts that a pointer open must *not* focus an item — which
+ * leaves focus on the trigger (or, for `ContextMenu`, wherever the right-click
+ * left it), outside the panel. Nothing asserts what the keyboard does from
+ * there, and because the panel is a sibling of the trigger and `ContextMenu`'s
+ * is portalled besides, a keydown there never reaches the handler.
+ *
+ * AC1 says the menus are operable by keyboard — arrows, Enter, Escape — and a
+ * pointer open is the majority route, so these are the presses an operator
+ * actually makes.
+ */
+describe('AC1 — a pointer-opened menu is still operable by keyboard', () => {
+  it('closes an OverflowMenu opened by click when Escape is pressed', () => {
+    render(
+      <div>
+        <OverflowMenu label="Actions">
+          <OverflowMenuItem onSelect={vi.fn()}>Rename</OverflowMenuItem>
+          <OverflowMenuItem onSelect={vi.fn()}>Delete</OverflowMenuItem>
+        </OverflowMenu>
+      </div>,
+    );
+    const trigger = screen.getByRole('button', { name: 'Actions' });
+    pointerClick(trigger);
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(document.activeElement).toBe(trigger);
+
+    pressOnFocused('Escape');
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('moves focus into an OverflowMenu opened by click on ArrowDown', () => {
+    render(
+      <div>
+        <OverflowMenu label="Actions">
+          <OverflowMenuItem onSelect={vi.fn()}>Rename</OverflowMenuItem>
+          <OverflowMenuItem onSelect={vi.fn()}>Delete</OverflowMenuItem>
+        </OverflowMenu>
+      </div>,
+    );
+    pointerClick(screen.getByRole('button', { name: 'Actions' }));
+
+    pressOnFocused('ArrowDown');
+
+    expect(focusedText()).toBe('Rename');
+  });
+
+  it('moves focus into an OverflowMenu opened by click on ArrowUp', () => {
+    // The other end of the same ring: an implementation that answers ArrowDown
+    // by focusing the first item unconditionally still strands ArrowUp, which
+    // the trigger's own handler maps to the *last* item.
+    render(
+      <div>
+        <OverflowMenu label="Actions">
+          <OverflowMenuItem onSelect={vi.fn()}>Rename</OverflowMenuItem>
+          <OverflowMenuItem onSelect={vi.fn()}>Delete</OverflowMenuItem>
+        </OverflowMenu>
+      </div>,
+    );
+    pointerClick(screen.getByRole('button', { name: 'Actions' }));
+
+    pressOnFocused('ArrowUp');
+
+    expect(focusedText()).toBe('Delete');
+  });
+
+  it('closes a right-clicked ContextMenu when Escape is pressed', () => {
+    // The same hole on the route that *is* ContextMenu's primary input, and
+    // worse: its panel is portalled to `document.body`, so a press at the
+    // focused element cannot reach the panel's handler by bubbling at all.
+    const { region } = renderCanvas();
+    fireEvent.contextMenu(region, { clientX: 120, clientY: 240 });
+    expect(screen.getByRole('menu')).toBeInTheDocument();
+    expect(document.activeElement).toBe(screen.getByTestId('opener'));
+
+    pressOnFocused('Escape');
+
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+  });
+
+  it('moves focus into a right-clicked ContextMenu on ArrowDown', () => {
+    const { region } = renderCanvas();
+    fireEvent.contextMenu(region, { clientX: 120, clientY: 240 });
+
+    pressOnFocused('ArrowDown');
+
+    expect(focusedText()).toBe('Cut');
+  });
+});
