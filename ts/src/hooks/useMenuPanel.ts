@@ -30,6 +30,33 @@
  * For `ContextMenu`, which has no trigger button, "the opener" is whatever
  * element held focus when the menu opened. The same read gives both.
  *
+ * ## Why there are two places a menu key is handled
+ *
+ * A pointer open deliberately leaves focus on the trigger, which is *outside*
+ * the panel — and for `ContextMenu` focus stays wherever the right-click left
+ * it, which need not be inside the component at all. The panel's own
+ * `onKeyDown` is a React handler on the panel element, so neither press ever
+ * reaches it: the trigger is the panel's sibling, and `ContextMenu`'s panel is
+ * portalled to `document.body`, so there is no ancestor they share. On that
+ * route — the majority route, since most operators click — arrows and Escape
+ * would be inert, which AC1 forbids.
+ *
+ * So the panel's handler owns a press from inside the panel, and a listener on
+ * `document` owns a press from anywhere else while the menu is open. It is
+ * registered in the **capture** phase, and that is the whole reason the two can
+ * coexist with `useDialogDismiss`: that hook listens on `document` in the
+ * bubble phase and stands down on a press already claimed
+ * (`useDialogDismiss.ts:61-70`), but a *bubble* listener here would be
+ * registered after the host dialog's — a dialog mounts before the menu inside
+ * it opens — and so would run second, which is exactly the one-press-two-
+ * closures defect AC4 names. Capturing runs before every bubble listener
+ * regardless of registration order, so the claim lands first.
+ *
+ * This is not the document-level Escape listener R1.8 forbids. That one is
+ * forbidden in `useDismissOnOutside`, where it would fire for a press the panel
+ * had already handled; here the first thing the handler does is hand a press
+ * from inside the panel back to the panel.
+ *
  * ## Why the ring is not built on `tabbableWithin`
  *
  * `tabbableWithin` is exported, sits in this directory, and looks like the
@@ -40,6 +67,7 @@
 
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -112,13 +140,73 @@ export function useMenuPanel({ dismissOnTab = false, rootRef }: MenuPanelOptions
     setOpen(false);
   }, []);
 
+  // Mirrors `open` for the two callbacks that must not be rebuilt when it
+  // changes: `openMenu` is spread into `triggerProps` and onto `ContextMenu`'s
+  // region, and a new identity each time the panel opens would re-register the
+  // listeners hanging off it mid-interaction.
+  const openRef = useRef(false);
+  openRef.current = open;
+
   const openMenu = useCallback((intent: MenuFocusIntent = null) => {
-    openerRef.current = document.activeElement;
+    // Only on the way in. A second `contextmenu` over an already-open
+    // ContextMenu would otherwise overwrite the opener with whatever holds
+    // focus now — a menu item that is about to unmount — and the Escape that
+    // follows would restore focus to a detached node, dropping it on `<body>`.
+    if (!openRef.current) openerRef.current = document.activeElement;
     intentRef.current = intent;
     setOpen(true);
   }, []);
 
+  /**
+   * Move focus along the ring for `key`, answering whether it was this menu's.
+   *
+   * `false` for a key the ring does not own, so the caller knows not to
+   * `preventDefault` it — PageDown has to reach the page.
+   */
+  const moveFocus = useCallback((key: string): boolean => {
+    const panel = panelRef.current;
+    if (!panel) return false;
+
+    const items = menuItemsIn(panel);
+    // Read from the DOM rather than from state: a held arrow key repeats faster
+    // than React commits, and an index in `useState` would give every press of
+    // the burst the same stale answer. From outside the panel it is -1, which is
+    // what makes ArrowDown enter at the first item and ArrowUp at the last.
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    const next = nextMenuIndex(current, key, items.length);
+    if (next === null) return false;
+
+    items[next].focus();
+    return true;
+  }, []);
+
   useDismissOnOutside(open, rootRef ?? panelRef, close, { dismissOnTab });
+
+  // The keyboard for a press that lands outside the panel — see the header.
+  useEffect(() => {
+    if (!open) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented) return;
+      const panel = panelRef.current;
+      const target = event.target;
+      // A press from inside the panel belongs to the panel's own handler, which
+      // runs later in the same dispatch. Handling it here as well would close
+      // the menu twice and, worse, claim it before a control inside the panel
+      // that owns the key could see it.
+      if (panel && target instanceof Node && panel.contains(target)) return;
+
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        close('escape');
+        return;
+      }
+      if (moveFocus(event.key)) event.preventDefault();
+    };
+
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => document.removeEventListener('keydown', onKeyDown, true);
+  }, [open, close, moveFocus]);
 
   // What the panel does the moment it exists: refuse to be empty, then take
   // focus if it was opened from the keyboard.
@@ -158,6 +246,15 @@ export function useMenuPanel({ dismissOnTab = false, rootRef }: MenuPanelOptions
 
   const onTriggerKeyDown = useCallback(
     (event: ReactKeyboardEvent<HTMLElement>) => {
+      // Opening only. While the panel is open these same keys are the ring and
+      // Escape, and the document listener above has already dealt with them —
+      // `openMenu` on an open panel is a `setOpen(true)` no-op that also
+      // swallows the arrow, which is the shape this used to have. Letting
+      // Enter and Space through instead means the browser's synthesised click
+      // reaches `onTriggerClick` and toggles the panel shut, which is what
+      // pressing the trigger again should do.
+      if (openRef.current) return;
+
       // `' '` is how React and jsdom report Space; IE's `'Spacebar'` is not
       // supported here.
       if (event.key === 'Enter' || event.key === ' ' || event.key === 'ArrowDown') {
@@ -191,21 +288,9 @@ export function useMenuPanel({ dismissOnTab = false, rootRef }: MenuPanelOptions
         return;
       }
 
-      const panel = panelRef.current;
-      if (!panel) return;
-
-      const items = menuItemsIn(panel);
-      // Read from the DOM rather than from state: a held arrow key repeats
-      // faster than React commits, and an index in `useState` would give every
-      // press of the burst the same stale answer.
-      const current = items.indexOf(document.activeElement as HTMLElement);
-      const next = nextMenuIndex(current, event.key, items.length);
-      if (next === null) return;
-
-      event.preventDefault();
-      items[next].focus();
+      if (moveFocus(event.key)) event.preventDefault();
     },
-    [close],
+    [close, moveFocus],
   );
 
   return {
