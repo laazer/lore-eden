@@ -75,6 +75,35 @@ export const TextInput = forwardRef<HTMLInputElement, TextInputProps>(function T
   );
 });
 
+export interface TextareaProps extends React.TextareaHTMLAttributes<HTMLTextAreaElement> {
+  invalid?: boolean;
+}
+
+/**
+ * A multi-line text field.
+ *
+ * From loregarden's `ui/Textarea.tsx`, a pass-through whose note said it was
+ * "the one place a themed textarea will change when light mode lands". It lands
+ * here: it wears the input's tokens, so it follows the theme, and it takes the
+ * same `invalid` contract as {@link TextInput} — a `Field` error is announced on
+ * a textarea exactly as on an input, not only drawn.
+ */
+export const Textarea = forwardRef<HTMLTextAreaElement, TextareaProps>(function Textarea(
+  { invalid, className, rows = 4, 'aria-invalid': ariaInvalid, ...rest },
+  ref,
+) {
+  const marked = invalid === true || ariaInvalid === true || ariaInvalid === 'true';
+  return (
+    <textarea
+      {...rest}
+      ref={ref}
+      rows={rows}
+      aria-invalid={marked || undefined}
+      className={classes('le-input', 'le-textarea', marked && 'le-input--invalid', className)}
+    />
+  );
+});
+
 export interface SelectOption {
   value: string;
   label: string;
