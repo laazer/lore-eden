@@ -5,3 +5,4 @@ export * from './geometry';
 export * from './border';
 export * from './anchor';
 export * from './color';
+export * from './progressFill';

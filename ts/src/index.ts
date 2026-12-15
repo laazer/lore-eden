@@ -20,6 +20,8 @@ export * from './hooks';
 export * from './nav';
 export * from './query';
 export * from './controls';
+export * from './media';
+export * from './shell';
 export * from './sockets';
 export * from './menus';
 export { TabView, TAB_DIVIDER, reconcileSelection } from './components/TabView';

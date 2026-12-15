@@ -1,0 +1,294 @@
+/*
+ * Media: a drop zone, a video player, a gallery.
+ *
+ * Written for this kit, on its tokens, like `controls.css`.
+ */
+
+/* ── Drop zone ──────────────────────────────────────────────────────── */
+
+.le-drop {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px dashed var(--border-2);
+  border-radius: var(--r-lg);
+  background: var(--bg-2);
+  transition: border-color var(--t-fast) var(--ease-out), background-color var(--t-fast) var(--ease-out);
+}
+
+.le-drop--over {
+  border-color: var(--accent);
+  border-style: solid;
+  background: var(--surface);
+}
+
+.le-drop--error {
+  border-color: var(--crit);
+}
+
+.le-drop--disabled {
+  opacity: 0.5;
+}
+
+.le-drop__preview {
+  display: block;
+  width: 100%;
+  max-height: 260px;
+  object-fit: contain;
+  border-radius: var(--r-md);
+  background: var(--bg);
+}
+
+.le-drop__body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  text-align: center;
+}
+
+.le-drop__label {
+  font-weight: var(--fw-semi);
+  color: var(--text);
+}
+
+.le-drop__hint,
+.le-drop__chosen {
+  font-size: var(--fs-label);
+  color: var(--dim);
+}
+
+.le-drop__chosen {
+  font-family: var(--font-mono);
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.le-drop__errors {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--fs-label);
+  color: var(--crit);
+}
+
+/* Visually gone, still in the document so the button can click it. */
+.le-drop__input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ── Video ──────────────────────────────────────────────────────────── */
+
+.le-video {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.le-video__frame {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  background: #000;
+  box-shadow: var(--sh-card);
+}
+
+.le-video__frame video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.le-video__overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
+  text-align: center;
+  color: var(--text);
+  pointer-events: none;
+}
+
+.le-video__overlay--error {
+  background: var(--surface);
+  color: var(--crit);
+  pointer-events: auto;
+}
+
+.le-video__overlay--error span {
+  color: var(--dim);
+  font-size: var(--fs-label);
+}
+
+.le-video__caption {
+  font-size: var(--fs-label);
+  color: var(--dim);
+}
+
+/* ── Gallery ────────────────────────────────────────────────────────── */
+
+.le-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--sp-3);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.le-gallery--empty {
+  display: block;
+  padding: var(--sp-6) var(--sp-4);
+  border: 1px dashed var(--border);
+  border-radius: var(--r-lg);
+  text-align: center;
+  color: var(--dim);
+}
+
+.le-gallery__item {
+  display: flex;
+  min-width: 0;
+}
+
+.le-gallery__tile {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-1);
+  width: 100%;
+  padding: var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: border-color var(--t-fast) var(--ease-out), transform var(--t-fast) var(--ease-out);
+}
+
+.le-gallery__tile:hover:not(:disabled) {
+  border-color: var(--border-2);
+  transform: translateY(-1px);
+}
+
+.le-gallery__tile:disabled {
+  cursor: default;
+}
+
+.le-gallery__tile:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+.le-gallery__tile--selected {
+  border-color: var(--accent);
+  box-shadow: var(--glow-accent);
+}
+
+.le-gallery__thumb {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+}
+
+.le-gallery__thumb--blank {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-size: var(--fs-h1);
+  color: var(--faint);
+}
+
+.le-gallery__title {
+  font-weight: var(--fw-semi);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.le-gallery__subtitle {
+  font-size: var(--fs-label);
+  color: var(--dim);
+}
+
+.le-gallery__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+/* Cover variant: the art leads; badges and caption ride its foot on a scrim. */
+.le-gallery--cover {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+
+.le-gallery__art {
+  position: relative;
+  display: block;
+  border-radius: var(--r-md);
+  overflow: hidden;
+}
+
+.le-gallery--cover .le-gallery__thumb {
+  border-radius: 0;
+  transition: transform var(--t-med) var(--ease-out);
+}
+
+.le-gallery--cover .le-gallery__tile:hover:not(:disabled) .le-gallery__thumb {
+  transform: scale(1.03);
+}
+
+.le-gallery__overlay {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-5) var(--sp-2) var(--sp-2);
+  /* Scrim so text holds its contrast over any frame of art. */
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.78), rgba(0, 0, 0, 0));
+}
+
+.le-gallery__caption {
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: #fff;
+  white-space: nowrap;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .le-gallery--cover .le-gallery__thumb {
+    transition: none;
+  }
+
+  .le-drop,
+  .le-gallery__tile {
+    transition: none;
+  }
+
+  .le-gallery__tile:hover:not(:disabled) {
+    transform: none;
+  }
+}

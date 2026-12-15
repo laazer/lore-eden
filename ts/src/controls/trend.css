@@ -1,0 +1,130 @@
+/* Sparkline and stepper, on the kit's tokens. */
+
+.le-sparkline {
+  display: block;
+  overflow: visible;
+  color: var(--accent);
+}
+
+.le-sparkline__line {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.le-sparkline__area {
+  fill: currentColor;
+  opacity: 0.16;
+}
+
+.le-sparkline__dot {
+  fill: currentColor;
+}
+
+.le-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.le-stepper__step {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-2);
+  transition: border-color var(--t-med) var(--ease-out), background-color var(--t-med) var(--ease-out);
+}
+
+.le-stepper__marker {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--dim);
+}
+
+.le-stepper__text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.le-stepper__label {
+  font-size: var(--fs-label);
+  font-weight: var(--fw-semi);
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.le-stepper__detail {
+  font-size: var(--fs-micro);
+  color: var(--dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.le-stepper__step--done .le-stepper__marker {
+  background: var(--accent-deep);
+  border-color: var(--accent-deep);
+  color: var(--on-accent);
+}
+
+.le-stepper__step--current {
+  border-color: var(--accent);
+  background: var(--surface);
+  box-shadow: var(--glow-accent);
+}
+
+.le-stepper__step--current .le-stepper__marker {
+  border-color: var(--accent);
+  color: var(--accent-bright);
+  animation: le-stepper-pulse 1.6s var(--ease-out) infinite;
+}
+
+.le-stepper__step--failed {
+  border-color: var(--crit);
+}
+
+.le-stepper__step--failed .le-stepper__marker {
+  background: var(--crit);
+  border-color: var(--crit);
+  color: var(--on-accent);
+}
+
+.le-stepper__step--pending {
+  opacity: 0.6;
+}
+
+@keyframes le-stepper-pulse {
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .le-stepper__step {
+    transition: none;
+  }
+
+  .le-stepper__step--current .le-stepper__marker {
+    animation: none;
+  }
+}
