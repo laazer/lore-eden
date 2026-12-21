@@ -56,6 +56,26 @@ Stylesheets ship beside the JavaScript rather than inside it, so no consumer
 configures a CSS transform. Import `@lore-eden/ui/styles.css` for everything,
 or one `@lore-eden/ui/<area>.css` for an area you use.
 
+### What you receive
+
+Every subpath above is published three ways, so neither a bundler nor Jest's
+default CommonJS runtime needs configuring for it: `dist/<area>.js` (ESM),
+`dist/<area>.cjs` (CommonJS) and `dist/<area>.d.ts` (TypeScript declarations,
+listed before the runtime conditions in the `exports` map so a consumer's
+`moduleResolution: bundler` finds them). Areas whose components import a
+stylesheet also publish `dist/<area>.css`, and `dist/styles.css` aggregates
+every one of them. The tarball carries `dist/` and nothing else: no
+TypeScript source, and nothing under `src/`.
+
+**No sourcemaps ship, and that is a decision rather than an oversight.** A map
+carries the source it maps verbatim in `sourcesContent`, so shipping maps
+would ship the whole of `src/` inside a tarball that otherwise does not carry
+it. Nothing here debugs `dist/` — every test in this package imports `src` by
+relative path — so a map would buy an installed consumer only the ability to
+read our annotated source, which is a disclosure nobody chose. The reason is
+written beside `sourcemap: false` in [`tsup.config.ts`](tsup.config.ts), and a
+test over `npm pack --dry-run --json` fails if the setting is flipped.
+
 ```ts
 import { tokens } from '@lore-eden/ui/tokens';
 import { ContainerPane } from '@lore-eden/ui/panes';
