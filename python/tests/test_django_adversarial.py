@@ -5,7 +5,7 @@ world where the criterion it names is false. They are grouped by the guard they
 stand behind rather than by criterion, because that is what a reader checking
 whether a hole is still open will be looking for.
 
-Six holes, and what closes each:
+Nine holes, and what closes each:
 
 1. **The source walk sees only `import` statements.** `importlib.import_module`
    and `__import__` are imports the AST walk in `test_django_import_boundary.py`
@@ -46,6 +46,32 @@ Six holes, and what closes each:
    it stops, and CI reports a timeout against whatever test was running. The
    bounded draws here turn that into an assertion.
 
+7. **A write added as a `@classmethod` is invisible to the enumeration AC11
+   rests on.** `test_django_write_timestamps.py` enumerates the service with
+   `inspect.getmembers(cls, inspect.isfunction)` so that "a write method added
+   later fails it too". Measured: that predicate sees a `staticmethod` and a
+   `partialmethod` but **not** a `classmethod`, which is an ordinary shape for a
+   bulk write (`touch_all(cls, ids)`). Such a method is classified by nobody and
+   asserted about by nobody, and both directions of the table's own guard stay
+   green.
+
+8. **"Advances `updated_at`" is measured against a date in 2020.** Every
+   in-place assertion is `updated_at > STALE`, so writing any fixed value after
+   2020 — a constant, a stale cached `now`, the caller's own default — passes.
+   What the criterion means is that the column reports *this* write, which is an
+   assertion about the interval the call ran in, not about 2020.
+
+9. **Nothing asserts the write itself happened.** The timestamp cases call
+   `update_object(pk, name="renamed")` and never read `name` back, and nothing
+   anywhere reads back a column the caller did *not* name. An implementation
+   that bumps `updated_at` and drops the caller's fields passes every one of
+   them, and so does one that writes the whole row and resets the columns the
+   caller left alone — which is exactly the shape `save()`-based fixes for AC11
+   take. The same blind spot carries the missing-id cases: they use `pk + 1000`
+   and `9_999_999` against the integer-keyed model only, and a `save()` of a row
+   built from a caller-supplied primary key *inserts* rather than reporting zero
+   on the model whose key is a UUID.
+
 And one gap rather than a hole: `register_function_to_object_space` is named in
 the ticket's objective as part of what `CommonMetadataRouter` ships, and no
 criterion mentions it, so nothing in the suite touches it. Its tests are at the
@@ -57,6 +83,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import inspect
 import re
 import uuid
 from itertools import islice
@@ -67,10 +94,12 @@ import pytest
 from django.core.cache import cache
 from django.db import connection
 from django.test.utils import CaptureQueriesContext
-from django_app.models import Widget
-from django_app.services import WidgetService
+from django.utils import timezone
+from django_app.models import Gadget, Widget
+from django_app.services import GadgetService, WidgetService
 from lore_eden.django.routers import CommonMetadataRouter, PkType
 from lore_eden.django.security import api_security_classes
+from lore_eden.django.services import CommonMetadataService
 from rest_framework.response import Response
 from rest_framework.test import APIRequestFactory
 from rest_framework.views import APIView
@@ -712,3 +741,254 @@ class TestTheFunctionRegistrationIsAlsoPerInstance:
         assert router.url_patterns == (), (
             "a route was registered for a handler the viewset does not have"
         )
+
+
+# --------------------------------------------------------------------------- #
+# AC11 - what "every write advances updated_at" leaves unasserted
+# --------------------------------------------------------------------------- #
+
+
+def published_callables(cls: type) -> set[str]:
+    """Every name `cls` publishes that a caller can call, down its whole MRO.
+
+    `test_django_write_timestamps.py` asks `inspect.isfunction`, which is true of
+    a plain method and of a `staticmethod` (accessing one on the class hands back
+    the underlying function) and of a `partialmethod` — but **false** of a
+    `classmethod`, because accessing one binds it and yields a method object. A
+    bulk write is an ordinary thing to write as a classmethod, so that is the
+    shape the criterion's enumeration cannot see.
+
+    This asks the question the other way round: take the attribute off the class
+    and ask whether it is callable and not a type, rather than asking which of
+    four descriptor shapes produced it. `_published_callables_sees_every_shape`
+    below is the proof it sees all four.
+    """
+    return {
+        name
+        for name in dir(cls)
+        if callable(getattr(cls, name, None)) and not isinstance(getattr(cls, name), type)
+    }
+
+
+def _inherited_names() -> set[str]:
+    """What `object` and `typing.Generic` contribute, by owner rather than name.
+
+    The same subtraction `test_django_write_timestamps._service_methods` makes,
+    for the same reason: a hard-coded list of dunder names is a list that goes
+    stale one Python release at a time.
+    """
+    import typing
+
+    return {name for base in (typing.Generic, object) for name in dir(base)}
+
+
+class TestTheServiceEnumerationSeesEveryShapeAWriteCanTake:
+    """Hole 7. The table AC11 rests on is only as wide as the predicate that
+    fills it."""
+
+    def test_published_callables_sees_every_shape(self) -> None:
+        """The scanner's own power, proved on a probe carrying one of each —
+        otherwise this file would be asserting coverage with a second blind
+        scanner and reporting it as a result."""
+
+        class Probe(CommonMetadataService):
+            def plain(self) -> None: ...
+
+            @classmethod
+            def as_classmethod(cls) -> None: ...
+
+            @staticmethod
+            def as_staticmethod() -> None: ...
+
+            as_partialmethod = functools.partialmethod(CommonMetadataService.update_object, 1)
+
+        found = published_callables(Probe)
+
+        assert {"plain", "as_classmethod", "as_staticmethod", "as_partialmethod"} <= found
+
+    def test_the_criterion_s_own_predicate_is_blind_to_a_classmethod(self) -> None:
+        """The premise of hole 7, asserted rather than claimed. If a future
+        Python makes `inspect.isfunction` true of a bound classmethod, this fails
+        and the hole — and the scanner above — can be retired."""
+
+        class Probe(CommonMetadataService):
+            @classmethod
+            def as_classmethod(cls) -> None: ...
+
+        by_isfunction = {name for name, _ in inspect.getmembers(Probe, inspect.isfunction)}
+
+        assert "as_classmethod" not in by_isfunction
+        assert "as_classmethod" in published_callables(Probe)
+
+    def test_every_callable_the_service_publishes_is_classified(self) -> None:
+        """AC11's requirement, measured with the wider scanner: a write added in
+        any of the four shapes fails here until somebody says what it does to the
+        two columns."""
+        from test_django_write_timestamps import METHOD_BEHAVIOUR
+
+        unclassified = published_callables(CommonMetadataService) - _inherited_names()
+        unclassified -= set(METHOD_BEHAVIOUR)
+
+        assert not unclassified, (
+            "CommonMetadataService publishes callables METHOD_BEHAVIOUR does not "
+            f"classify: {sorted(unclassified)}. A write among them is asserted "
+            "about by nothing, and test_every_method_is_classified cannot see it "
+            "if it is a classmethod."
+        )
+
+
+@pytest.mark.django_db
+class TestAdvancingMeansThisWriteRatherThanAnythingAfter2020:
+    """Hole 8. `updated_at > STALE` is satisfied by any constant later than a
+    date in 2020; what AC11 means is that the column reports the write that
+    produced it."""
+
+    def test_the_new_updated_at_falls_inside_the_call(self) -> None:
+        row = Widget.objects.create(name="original")
+
+        before = timezone.now()
+        WidgetService().update_object(row.pk, name="renamed")
+        after = timezone.now()
+
+        row.refresh_from_db()
+        assert before <= row.updated_at <= after, (
+            f"updated_at is {row.updated_at!r}, outside the interval the call ran in "
+            f"({before!r} .. {after!r}): a write that stamps a constant, or a `now` "
+            "captured at import, advances the column past 2020 without reporting when "
+            "the row actually changed."
+        )
+
+    def test_the_second_write_reports_its_own_interval_too(self) -> None:
+        """Once is a stamp; twice is a clock. An implementation that sets
+        `updated_at` only when it is null, or only on the insert, satisfies a
+        single write."""
+        row = Widget.objects.create(name="original")
+        WidgetService().update_object(row.pk, name="first")
+        row.refresh_from_db()
+        after_first = row.updated_at
+
+        before_second = timezone.now()
+        WidgetService().update_object(row.pk, name="second")
+        after_second = timezone.now()
+
+        row.refresh_from_db()
+        assert row.updated_at >= after_first
+        assert before_second <= row.updated_at <= after_second, (
+            f"the second write left updated_at at {row.updated_at!r}, outside its own "
+            f"interval ({before_second!r} .. {after_second!r})."
+        )
+
+
+#: The two concrete models the test app declares, with a column each case may
+#: write and a column no case names. `Gadget`'s key is a `UUIDPrimaryKeyField`,
+#: which is the half of the missing-id question the integer-keyed model cannot
+#: ask: a caller supplies that key, so a write implemented as `save()` on a row
+#: built from it has an insert available where `Widget` would only ever update.
+WRITE_TARGETS = (
+    pytest.param(WidgetService, Widget, "colour", "crimson", id="widget-int-pk"),
+    pytest.param(GadgetService, Gadget, "version", "9.9.9", id="gadget-uuid-pk"),
+)
+
+
+@pytest.mark.django_db
+class TestTheWriteItselfStillLands:
+    """Hole 9, first half. Every timestamp case calls `update_object(pk,
+    name=...)` and reads back only the timestamps, so bumping `updated_at` and
+    dropping the caller's fields passes all of them."""
+
+    @pytest.mark.parametrize(("service_cls", "model", "spare", "spare_value"), WRITE_TARGETS)
+    def test_the_named_field_is_written(
+        self, service_cls: type, model: type, spare: str, spare_value: str
+    ) -> None:
+        row = model.objects.create(name="before", **{spare: spare_value})
+
+        service_cls().update_object(row.pk, name="after")
+
+        row.refresh_from_db()
+        assert row.name == "after", (
+            "update_object advanced the timestamps without writing the field it was "
+            "given; every assertion in test_django_write_timestamps passes for that."
+        )
+
+    @pytest.mark.parametrize(("service_cls", "model", "spare", "spare_value"), WRITE_TARGETS)
+    def test_a_column_the_caller_did_not_name_survives(
+        self, service_cls: type, model: type, spare: str, spare_value: str
+    ) -> None:
+        """The other way a `save()`-based fix goes wrong: writing the whole row
+        from an instance built out of the kwargs resets every column the caller
+        left alone to its default, and `created_at`/`updated_at` are the two
+        columns that would *not* show it."""
+        row = model.objects.create(name="before", **{spare: spare_value})
+
+        service_cls().update_object(row.pk, name="after")
+
+        row.refresh_from_db()
+        assert getattr(row, spare) == spare_value, (
+            f"update_object reset {model.__name__}.{spare} to {getattr(row, spare)!r}; "
+            f"the caller named only `name`, so {spare} was not its to write."
+        )
+
+
+@pytest.mark.django_db
+class TestAMissingIdIsStillZeroWhenTheCallerSuppliesTheKey:
+    """Hole 9, second half. `test_zero_means_nothing_was_written` asks this of
+    `Widget`, whose key the database issues. On a model with a
+    `UUIDPrimaryKeyField` the caller holds the key, so `model_cls(pk=obj_id,
+    **kwargs).save()` has an INSERT to fall back on — and reports one row
+    changed for a row that did not exist, which the viewset reads as 204."""
+
+    def test_zero_rows_and_no_phantom_row(self) -> None:
+        present = Gadget.objects.create(name="real")
+
+        changed = GadgetService().update_object(uuid.uuid4(), name="ghost")
+
+        assert changed == 0, (
+            f"update_object reported {changed} rows changed for a uuid no row has; "
+            "the view layer turns anything other than 0 into a 204."
+        )
+        assert list(Gadget.objects.values_list("pk", flat=True)) == [present.pk], (
+            "update_object inserted a row for an id that did not exist"
+        )
+
+    def test_the_present_row_is_untouched_by_the_miss(self) -> None:
+        present = Gadget.objects.create(name="real")
+
+        GadgetService().update_object(uuid.uuid4(), name="ghost")
+
+        present.refresh_from_db()
+        assert present.name == "real"
+
+
+@pytest.mark.django_db
+class TestZeroMeansNoSuchRowAndNothingElse:
+    """AC11's last clause is that `update_object` keeps returning "the
+    rows-changed count the viewset's 404 depends on" — and a count is only that
+    if 0 means one thing.
+
+    Measured at this commit: `update_object(pk)` with no field keywords returns
+    **0** for a row that exists, because `QuerySet.update()` with no values
+    compiles to no statement at all. The viewset's `update_object` reads that as
+    `no such object: <pk>` and answers 404 for a row sitting in the table. Its
+    serialiser requires `name`, so the shipped viewset cannot reach it — any
+    other host caller can.
+
+    Refusing the call by name is the other acceptable answer, and is allowed
+    here. Reporting "no such row" about a row that is there is not.
+    """
+
+    def test_an_update_with_no_fields_does_not_claim_the_row_is_absent(self) -> None:
+        row = Widget.objects.create(name="only")
+
+        try:
+            changed = WidgetService().update_object(row.pk)
+        except (ValueError, TypeError):
+            # py-silent: allow - refusing an update that names no field is one of
+            # the two answers this test accepts; what it refuses is the third,
+            # which is answering 0 — "no such row" — about a row that exists.
+            return
+
+        assert changed != 0, (
+            "update_object returned 0 for a row that exists, so the viewset answers "
+            "404 for a present row: 0 now means both `no such id` and `no fields`."
+        )
+        assert Widget.objects.filter(pk=row.pk).exists()
