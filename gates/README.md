@@ -119,6 +119,31 @@ genuinely missing at run time refuses rather than reporting no findings.
 `--toolchain <name>` (repeatable) wins over the file, so a CI job that installs a
 tool can say so without editing the consumer's config.
 
+### What the "does NOT establish" block tells you to do
+
+Every gate this run did not establish is printed with its title, grouped by **why
+it is absent**, and each group ends in the remedy for that reason:
+
+| Why it is absent | What is printed after its titles |
+|---|---|
+| the profile does not select it | `lore-eden-gates run --profile full` |
+| this environment declares none of its tools | add them under `"toolchains"`, or pass `--toolchain <name>` |
+| the gate declares another platform | grade it there, or record the decision |
+| **this repository declined it** | delete that `"excluded_gates"` entry |
+
+The reason's *kind* is carried from the planner rather than read back out of the
+sentence, because one of these sentences is the repository's own prose: copying a
+previous run's `requires node, which this environment does not declare` into the
+config that silences that gate is the obvious thing to do, and a remedy derived
+from the text would then answer with `--toolchain node` for a tool that is
+already declared. Where two reasons hold at once, both remedies are printed —
+performing only one of them leaves the gate exactly as absent.
+
+A reason a repository wrote is quoted as data: escape sequences, newlines and
+this library's own command name and flags are taken out of it before it is
+printed, so a reason cannot add a line to the output or read as an instruction
+this library gave.
+
 ### Why a run exits what it exits
 
 | Exit | Meaning |
@@ -352,6 +377,12 @@ refresh. The reason is written into the block itself, so a gate missing from it
 reads as a decision rather than as an install that went wrong. An unknown gate
 name is refused and nothing is written — a typo that silently installed the gate
 the repo meant to decline is the failure this prevents.
+
+The **runner** refuses the same typo, for the same reason one level down: the
+installed block no longer enumerates gates, so the exclusion now takes effect in
+the plan, and a key matching no gate there declines nothing while the consumer
+believes a gate is off. The refusal names the key, the file and the gate keys
+that exist.
 
 Found cutting loremaker over: its `lefthook.yml` names no gate commands, so the
 ticket recorded it collision-free, but `server-pre-commit.sh` reaches

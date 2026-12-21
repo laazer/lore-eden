@@ -142,6 +142,19 @@ def is_narrow(name: str, *, gates: tuple[Gate, ...] = GATES) -> bool:
     return mine < every
 
 
+def gates_not_established(
+    name: str, *, gates: tuple[Gate, ...] = GATES
+) -> tuple[Gate, ...]:
+    """The registry entries ``name`` does not run, in registry order.
+
+    The entries rather than their titles, because the planner needs the keys as
+    well: a gate withheld by the profile is one of the reasons a remedy is
+    derived from, and a reason keyed on a title is keyed on prose.
+    """
+    mine = {entry.key for entry in gates_for(name, gates=gates)}
+    return tuple(entry for entry in gates_for("full", gates=gates) if entry.key not in mine)
+
+
 def does_not_establish(name: str, *, gates: tuple[Gate, ...] = GATES) -> tuple[str, ...]:
     """The titles of the gates ``name`` does not run, in registry order.
 
@@ -149,5 +162,4 @@ def does_not_establish(name: str, *, gates: tuple[Gate, ...] = GATES) -> tuple[s
     withheld one, so the runner prints nothing at all rather than a disclosure
     with no items in it.
     """
-    mine = {entry.key for entry in gates_for(name, gates=gates)}
-    return tuple(entry.title for entry in gates_for("full", gates=gates) if entry.key not in mine)
+    return tuple(entry.title for entry in gates_not_established(name, gates=gates))
