@@ -157,7 +157,7 @@ class TestTheExitCodeWhenMoreThanOneStateIsTrueAtOnce:
             plan("css", env("ci")), dispatch=dispatch, clock=ticks(), out=out, err=err
         )
         assert code == 130
-        assert "Nothing was established" in err
+        assert "Nothing was established" in err.getvalue()
 
 
 class TestWhereAnInterruptLands:

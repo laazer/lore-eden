@@ -7,21 +7,43 @@ replace an existing managed block without disturbing anything around it. That is
 text surgery on someone else's config file, and doing it in awk is how you corrupt
 a repo you do not own.
 
+The block that goes in is now **one command naming a profile**, in one of two
+modes:
+
+* `--mode path` (the default) invokes `scripts/workspace-gates.sh` out of a
+  lore-eden checkout, keeping the absolute/repo-relative logic in `script_path`.
+  This repository's own `lefthook.yml` uses it;
+* `--mode package` invokes the bare name `lore-eden-gates`, which a repository
+  with no lore-eden checkout anywhere on the machine has on PATH from the wheel.
+
+It carries **no gate name, no `glob:` and no file template.** No gate name,
+because the gate list lives in `registry.py` and adding one must not be an edit
+to anybody's hook. No file list, because lefthook splits a long one to fit the
+command-line limit and runs *several sequential invocations of the same command*
+— harmless across thirteen narrow commands, and across one command it means a
+large commit invokes the runner N times over disjoint slices, so the printed plan
+is the executed plan only per invocation and a narrow profile's disclosure prints
+N times. The runner resolves the staged set itself instead.
+
 Stdlib only — this runs against arbitrary workspaces, which may have no venv.
 """
 
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from pathlib import Path
-from typing import NamedTuple
+from typing import Literal, get_args
 
 _GATE_SCRIPTS = Path(__file__).resolve().parent
 if str(_GATE_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_GATE_SCRIPTS))
 
-from house_rules import HouseRulesError, load_house_rules  # noqa: E402 - path set above
+import profiles  # noqa: E402 - path set above
+from house_rules import HouseRulesError, load_house_rules  # noqa: E402 - same
+from registry import GATES, Gate  # noqa: E402 - same
+from version import VERSION  # noqa: E402 - same
 
 BEGIN_MARKER = "# >>> lore-eden gate guardrails (managed) >>>"
 END_MARKER = "# <<< lore-eden gate guardrails (managed) <<<"
@@ -37,170 +59,40 @@ LEGACY_MARKERS = (
     ),
 )
 
-#: Namespace for the command names this block writes. Namespaced deliberately: a
-#: workspace may already have a `py-organization` of its own, and a second entry
-#: under the same key in the same map is a duplicate YAML key — the parser either
-#: errors or silently keeps one, quietly disabling the workspace's existing gate.
-#: The prefix also makes provenance obvious in lefthook's output.
-COMMAND_PREFIX = "lore-eden"
+#: The one lefthook command this block writes, and the name the wheel puts on
+#: PATH. Namespaced deliberately: a workspace may already have a `gates` of its
+#: own, and a second entry under the same key in the same map is a duplicate
+#: YAML key — the parser either errors or silently keeps one, quietly disabling
+#: the workspace's existing gate.
+COMMAND_NAME = "lore-eden-gates"
 
+#: The two install modes, as a closed vocabulary rather than a bare `str`: these
+#: are compared by equality in three functions, and a fourth spelling arriving
+#: from argv would fall through to path mode and write a block naming a checkout
+#: the consumer has not got.
+Mode = Literal["path", "package"]
 
-#: Runner for the Python gates: `gate-python.sh`, beside the installer's own
-#: scripts, which runs them under python/.venv where their tools are installed.
-PYTHON_RUNNER = "python"
+#: Invoke the runner out of a lore-eden checkout, by path.
+MODE_PATH: Mode = "path"
+#: Invoke it by name, from the installed wheel. For a repository that has no
+#: lore-eden checkout on the machine at all.
+MODE_PACKAGE: Mode = "package"
+#: Read off the type rather than re-listed, so `--mode`'s accepted values and the
+#: annotation cannot disagree.
+MODES: tuple[Mode, ...] = get_args(Mode)
 
+#: The profile a hook installs unless told otherwise: every gate, declared for
+#: the hook surface only, so the same name in a CI log would refuse rather than
+#: mean something it was never asked.
+DEFAULT_PROFILE = "precommit"
 
-class ManagedGate(NamedTuple):
-    """One command the managed block writes."""
-
-    name: str
-    title: str
-    runner: str
-    script: str
-    glob: str
-
-
-#: `**/*.py` matches nested files only — lefthook skipped a root-level `foo.py`
-#: outright, reporting "no files for inspection", which reads exactly like a pass.
-#: The alternation covers both depths. Verified against lefthook v2.1.10.
-PY_GLOB = "{*.py,**/*.py}"
-TS_GLOB = "{*.ts,*.tsx,**/*.ts,**/*.tsx}"
-CSS_GLOB = "{*.css,**/*.css}"
-SH_GLOB = "{*.sh,**/*.sh}"
-DATA_GLOB = "{*.json,*.yml,*.yaml,*.toml,**/*.json,**/*.yml,**/*.yaml,**/*.toml}"
-
-#: Every gate whose rules hold in any repo. The two the predecessor never
-#: installed — git-subprocess routing and defensive normalization — are here:
-#: both enforce universal rules, and leaving them out meant they only ever ran
-#: in the repo they were written in.
-MANAGED_GATES: tuple[ManagedGate, ...] = (
-    ManagedGate(
-        f"{COMMAND_PREFIX}-py-organization",
-        "Python organization guardrails",
-        PYTHON_RUNNER,
-        "py_organization_check.py",
-        PY_GLOB,
-    ),
-    ManagedGate(
-        f"{COMMAND_PREFIX}-py-silent-except",
-        "Python silently-caught exceptions",
-        PYTHON_RUNNER,
-        "py_silent_except_check.py",
-        PY_GLOB,
-    ),
-    ManagedGate(
-        f"{COMMAND_PREFIX}-py-git-subprocess",
-        "Python git subprocess routing",
-        PYTHON_RUNNER,
-        "py_git_subprocess_check.py",
-        PY_GLOB,
-    ),
-    ManagedGate(
-        f"{COMMAND_PREFIX}-py-defensive-normalization",
-        "Python defensive normalization",
-        PYTHON_RUNNER,
-        "py_defensive_normalization_check.py",
-        PY_GLOB,
-    ),
-    ManagedGate(
-        f"{COMMAND_PREFIX}-ts-organization",
-        "TypeScript organization guardrails",
-        "node",
-        "ts_organization_check.cjs",
-        TS_GLOB,
-    ),
-    # py_silent_except_check's counterpart. A `catch {}` in a `.tsx` file
-    # passed every gate this block installed, including in lore-eden's own
-    # `ts/` kit.
-    ManagedGate(
-        f"{COMMAND_PREFIX}-ts-silent-failures",
-        "TypeScript silently-caught failures",
-        "node",
-        "ts_no_silent_failures_check.cjs",
-        TS_GLOB,
-    ),
-    # The mechanical half of policy/ux-definition-of-done.md: an unnamed
-    # icon button, an onClick a keyboard cannot reach, a backdrop only a mouse
-    # can dismiss, a fetched list with no empty state.
-    ManagedGate(
-        f"{COMMAND_PREFIX}-ts-ux-states",
-        "TypeScript UX states",
-        "node",
-        "ts_ux_states_check.cjs",
-        TS_GLOB,
-    ),
-    # Stylesheets, which every gate above this line ignored. A commit touching
-    # only `.css` matched no glob, so the whole stage printed "no files for
-    # inspection" and passed — which is how 81 declarations naming a custom
-    # property nothing defines survived the life of the files.
-    ManagedGate(
-        f"{COMMAND_PREFIX}-css-organization",
-        "CSS organization guardrails",
-        PYTHON_RUNNER,
-        "css_organization_check.py",
-        CSS_GLOB,
-    ),
-    # Motion in those stylesheets: layout properties animated every frame,
-    # hardcoded durations where motion tokens exist, and motion with no
-    # reduced-motion rule. Ported from loregarden's ts_motion_check.cjs.
-    ManagedGate(
-        f"{COMMAND_PREFIX}-css-motion",
-        "CSS motion",
-        "node",
-        "css_motion_check.cjs",
-        CSS_GLOB,
-    ),
-    # Shell scripts, the other file type nothing graded — including, in this
-    # repo, the two scripts git itself executes on every commit and push.
-    # shellcheck arrives as a pip wheel, so this needs no system package.
-    ManagedGate(
-        f"{COMMAND_PREFIX}-sh-shellcheck",
-        "Shell script analysis (shellcheck)",
-        PYTHON_RUNNER,
-        "sh_shellcheck_check.py",
-        SH_GLOB,
-    ),
-    # Configuration and lockfiles. "Some other tool would notice eventually" is
-    # not a check: a malformed workflow is not read until a push, and a broken
-    # gate config not until a gate runs somewhere else.
-    ManagedGate(
-        f"{COMMAND_PREFIX}-data-formats",
-        "Configuration and lockfiles parse",
-        PYTHON_RUNNER,
-        "data_format_check.py",
-        DATA_GLOB,
-    ),
-    # The two diff filters. They were written, tested by nothing and installed
-    # nowhere — 423 lines the README described as "supporting, not installed as
-    # hooks", which is a decision nobody had actually made. They enforce the
-    # same don't-make-it-worse policy the organization gate does, so a repo
-    # that wants that policy for file size and duplication wants it for
-    # complexity too.
-    #
-    # Each needs its tool on the machine. Absent, they now refuse rather than
-    # reporting no growth — which is what they did before, on every commit,
-    # indefinitely.
-    ManagedGate(
-        f"{COMMAND_PREFIX}-py-complexity",
-        "Python complexity growth (Ruff C901, diff-scoped)",
-        PYTHON_RUNNER,
-        "ruff_complexity_diff_filter.py",
-        PY_GLOB,
-    ),
-    ManagedGate(
-        f"{COMMAND_PREFIX}-py-statements",
-        "Python statement growth (Pylint, diff-scoped)",
-        PYTHON_RUNNER,
-        "pylint_diff_filter.py",
-        PY_GLOB,
-    ),
-)
-
-MANAGED_COMMAND_NAMES = tuple(gate.name for gate in MANAGED_GATES)
+#: A bare YAML key — `my-command:` with nothing after it. Used only to count the
+#: commands a block being replaced used to hold, for the line that says so.
+_BARE_KEY = re.compile(r"^[A-Za-z0-9_.-]+:$")
 
 
 def script_path(gates_root: Path, repo_root: Path | None, script: str) -> str:
-    """How the block should spell the path to one gate script.
+    """How the block should spell the path to one script.
 
     Absolute when the gates live outside the repo being installed into — which
     is the normal case, and is deliberate: pointing at one checkout is what
@@ -221,11 +113,19 @@ def script_path(gates_root: Path, repo_root: Path | None, script: str) -> str:
         return str(full)
 
 
-def runner_command(gates_root: Path, repo_root: Path | None, runner: str) -> str:
-    """The command a gate's script is handed to, spelled like its script path."""
-    if runner != PYTHON_RUNNER:
-        return runner
-    return f"bash {script_path(gates_root.parent / 'scripts', repo_root, 'gate-python.sh')}"
+def runner_invocation(gates_root: Path, repo_root: Path | None, mode: Mode) -> str:
+    """How the block starts the runner, in ``mode``."""
+    if mode == MODE_PACKAGE:
+        return COMMAND_NAME
+    entry = script_path(gates_root.parent / "scripts", repo_root, "workspace-gates.sh")
+    return f"bash {entry}"
+
+
+def run_line(gates_root: Path, repo_root: Path | None, mode: Mode, profile: str) -> str:
+    """The one `run:` line, with no file template and no glob to narrow it."""
+    invocation = runner_invocation(gates_root, repo_root, mode)
+    pin = f" --require-version {VERSION}" if mode == MODE_PACKAGE else ""
+    return f"{invocation} run --profile {profile} --surface hook --scope staged{pin}"
 
 
 def render_block(
@@ -233,46 +133,55 @@ def render_block(
     indent: str,
     repo_root: Path | None = None,
     excluded: dict[str, str] | None = None,
+    *,
+    gates: tuple[Gate, ...] = GATES,
+    mode: Mode = MODE_PATH,
+    profile: str = DEFAULT_PROFILE,
 ) -> list[str]:
-    """The managed block, pointing at the gate scripts in ``gates_root``.
+    """The managed block: one command, naming ``profile``.
 
-    ``excluded`` names gates this repo has opted out of, with the reason. They
-    are omitted from the block *and* their reason written into it, because the
-    next person to read this file needs to know a gate is missing on purpose
-    rather than by an install that went wrong.
+    ``gates`` is accepted and deliberately unused in the rendering. That is the
+    claim this function makes, and the test that matters renders the block with
+    a synthetic registry entry added and asserts the output is byte-identical:
+    **the installed block is not a function of the gate list at all.** Half a
+    check that merely looks for today's gate names would still pass against a
+    file that enumerated gates under names the registry does not use.
 
-    The exclusions live in the target repo's `.lore-eden-gates.json` rather than
-    in a flag, because this block is regenerated on every install: a hand-edit,
-    or a one-off `--exclude`, would be silently undone by the next refresh.
+    ``excluded`` names gates this repo has opted out of, with the reason. The
+    block can no longer omit one — it names no gate — so the reasons are written
+    into it as comments and the *runner* reads the same config and excludes them
+    from the plan. A gate missing on purpose has to read as a decision rather
+    than as an install that went wrong.
     """
-    excluded = excluded or {}
     body = [
         BEGIN_MARKER,
         "# Generated by lore-eden's install-workspace-hooks.sh — do not edit by",
         "# hand; re-run that script to refresh. The rules live in lore-eden.",
+        "#",
+        "# One command, naming a profile. Adding, removing or re-flagging a gate",
+        "# is an edit in the library and no line here changes. No glob and no",
+        "# file template either, so lefthook has no list to split into several",
+        "# invocations of this one command; the runner resolves the scope itself",
+        "# and narrows it per gate by the suffixes the registry declares.",
     ]
-    for name, reason in sorted(excluded.items()):
+    for name, reason in sorted((excluded or {}).items()):
         body.append(f"# Not installed — {name}: {reason}")
-    for gate in MANAGED_GATES:
-        if gate.name in excluded:
-            continue
-        body.extend(
-            [
-                f"{gate.name}:",
-                f"  name: {gate.title} (lore-eden)",
-                "  priority: 1",
-                f'  glob: "{gate.glob}"',
-                f"  run: {runner_command(gates_root, repo_root, gate.runner)} "
-                f"{script_path(gates_root, repo_root, gate.script)}"
-                " {staged_files}",
-            ]
-        )
-    body.append(END_MARKER)
+    body.extend(
+        [
+            f"{COMMAND_NAME}:",
+            # Quoted: an unquoted YAML scalar carrying `: ` is read as a nested
+            # mapping, and lefthook refuses the whole file rather than that
+            # one command — so every gate stops running at once.
+            f'  name: "lore-eden gates (profile: {profile})"',
+            f"  run: {run_line(gates_root, repo_root, mode, profile)}",
+            END_MARKER,
+        ]
+    )
     return [f"{indent}{line}" if line.strip() else line for line in body]
 
 
 def colliding_commands(lines: list[str]) -> list[str]:
-    """Managed names already defined outside the managed block.
+    """The managed name already defined outside the managed block.
 
     Namespacing makes this near-impossible, but writing a duplicate key into
     someone else's config is bad enough to be worth refusing rather than
@@ -283,14 +192,17 @@ def colliding_commands(lines: list[str]) -> list[str]:
         for line in lines
         if line.strip().endswith(":") and not line.strip().startswith("#")
     }
-    return [name for name in MANAGED_COMMAND_NAMES if name in defined]
+    return [COMMAND_NAME] if COMMAND_NAME in defined else []
 
 
 def find_commands_map(lines: list[str]) -> tuple[int, str] | None:
-    """Return (line index after `commands:`, indent for its entries).
+    """Return (line index of `commands:`, the literal indent for its entries).
 
     The entry indent is read from the first existing entry rather than assumed,
-    so this matches whatever style the target repo already uses.
+    so this matches whatever style the target repo already uses — *literally*,
+    including a tab. YAML forbids tabs for indentation, so such a file is
+    already invalid; writing a space-indented block beside the tabs would make
+    it *look* valid while lefthook still could not read it.
     """
     try:
         start = next(i for i, line in enumerate(lines) if line.startswith("pre-commit:"))
@@ -307,57 +219,88 @@ def find_commands_map(lines: list[str]) -> tuple[int, str] | None:
     if commands is None:
         return None
 
-    map_indent = len(lines[commands]) - len(lines[commands].lstrip())
-    entry_indent = " " * (map_indent + 2)
+    map_prefix = lines[commands][: len(lines[commands]) - len(lines[commands].lstrip())]
+    entry_indent = map_prefix + ("\t" if map_prefix.endswith("\t") else "  ")
     for i in range(commands + 1, len(lines)):
         line = lines[i]
         if not line.strip():
             continue
-        indent = len(line) - len(line.lstrip())
-        if indent <= map_indent:
+        prefix = line[: len(line) - len(line.lstrip())]
+        if len(prefix) <= len(map_prefix):
             break
-        entry_indent = " " * indent
+        entry_indent = prefix
         break
     return commands, entry_indent
 
 
-def strip_managed_block(lines: list[str]) -> tuple[list[str], list[str]]:
-    """Split out the existing managed block, if any. Returns (rest, block).
+def managed_block_spans(lines: list[str]) -> tuple[list[tuple[int, int]], str]:
+    """Every managed block in ``lines``, and a description of any malformation.
 
-    Legacy markers count as "the managed block" too, so installing over a repo
+    Returns ``(spans, problem)``; ``problem`` is empty when the markers are
+    well-formed. This is the function that stops the installer eating a file it
+    does not own: a `BEGIN` with no `END` is what an interrupted run, a bad
+    merge or a hand-edit leaves behind, and scanning forward for an `END` that
+    is not there and treating the rest of the file as the block deletes the
+    repository's own commands under a report of success.
+
+    Legacy markers count as the managed block too, so installing over a repo
     that still carries the predecessor's block replaces it instead of leaving
-    both in place — two blocks means every gate runs twice.
+    both in place.
     """
     marker_pairs = ((BEGIN_MARKER, END_MARKER), *LEGACY_MARKERS)
     begins = {begin for begin, _ in marker_pairs}
     ends = {end for _, end in marker_pairs}
 
-    out: list[str] = []
-    block: list[str] = []
-    inside = False
-    for line in lines:
-        if line.strip() in begins:
-            inside = True
-            block.append(line)
-            continue
-        if line.strip() in ends:
-            inside = False
-            block.append(line)
-            continue
-        (block if inside else out).append(line)
-    return out, block
+    spans: list[tuple[int, int]] = []
+    open_at: int | None = None
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped in begins:
+            if open_at is not None:
+                return spans, (
+                    f"carries a managed begin marker at line {open_at + 1} that is "
+                    f"never closed before the one at line {index + 1}"
+                )
+            open_at = index
+        elif stripped in ends:
+            if open_at is None:
+                return spans, (
+                    f"carries a managed end marker at line {index + 1} with no begin "
+                    "marker before it"
+                )
+            spans.append((open_at, index))
+            open_at = None
+    if open_at is not None:
+        return spans, (
+            f"carries a managed begin marker at line {open_at + 1} with no end marker "
+            "after it"
+        )
+    return spans, ""
+
+
+def without_spans(lines: list[str], spans: list[tuple[int, int]]) -> list[str]:
+    """``lines`` with every managed block removed."""
+    inside = {index for start, end in spans for index in range(start, end + 1)}
+    return [line for index, line in enumerate(lines) if index not in inside]
+
+
+def commands_in(block: list[str]) -> int:
+    """How many lefthook commands a block holds, for the line that says so."""
+    return sum(1 for line in block if _BARE_KEY.match(line.strip()))
 
 
 def end_of_commands_map(lines: list[str], commands_index: int, entry_indent: str) -> int:
     """First line after the commands map ends."""
-    map_indent = len(lines[commands_index]) - len(lines[commands_index].lstrip())
+    map_prefix = lines[commands_index][
+        : len(lines[commands_index]) - len(lines[commands_index].lstrip())
+    ]
     end = len(lines)
     for i in range(commands_index + 1, len(lines)):
         line = lines[i]
         if not line.strip():
             continue
-        indent = len(line) - len(line.lstrip())
-        if indent <= map_indent:
+        prefix = line[: len(line) - len(line.lstrip())]
+        if len(prefix) <= len(map_prefix):
             end = i
             break
     # Do not swallow blank lines that separate sections.
@@ -366,67 +309,183 @@ def end_of_commands_map(lines: list[str], commands_index: int, entry_indent: str
     return end
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser()
+class Refused(RuntimeError):
+    """The installer will not touch this file, and says why.
+
+    One type for every reason, so `main` has a single place that reports and
+    exits 1 rather than a branch per check — and so a check added later cannot
+    forget to leave the file alone.
+    """
+
+
+def _refuse(message: str) -> int:
+    print(f"skip: {message}", file=sys.stderr)
+    return 1
+
+
+def read_config(config: Path) -> tuple[list[str], str]:
+    """The file's lines and its own line ending.
+
+    `newline=""` so the ending survives the read: in universal-newline mode a
+    CRLF file arrives as LF, the block is written back with bare newlines, every
+    later diff rewrites the whole file, and `--check` compares the two spellings
+    and reports drift forever. `Path.read_text` only took `newline` from 3.13 and
+    these gates floor at 3.10, so this is spelled with `open`.
+    """
+    try:
+        with open(config, encoding="utf-8", newline="") as handle:
+            original = handle.read()
+    except OSError as exc:
+        raise Refused(f"cannot read {config}: {exc}") from exc
+    return original.splitlines(), "\r\n" if "\r\n" in original else "\n"
+
+
+def locate_target(config: Path, lines: list[str]) -> tuple[list[tuple[int, int]], list[str], int, str]:
+    """(managed blocks, the file without them, the commands index, entry indent).
+
+    Every way this can go wrong is a refusal that writes nothing, because the
+    failure mode that matters is not a crash — it is the installer deciding where
+    the block ends by itself and taking the rest of the file with it.
+    """
+    spans, problem = managed_block_spans(lines)
+    if problem:
+        raise Refused(
+            f"{config} {problem}; refusing to guess where the block ends rather than "
+            "taking the rest of the file with it. Fix the markers and re-run."
+        )
+    rest = without_spans(lines, spans)
+    located = find_commands_map(rest)
+    if located is None:
+        raise Refused(f"{config} has no pre-commit commands map")
+    collisions = colliding_commands(rest)
+    if collisions:
+        raise Refused(
+            f"{config.parent} already defines {', '.join(collisions)} outside the "
+            "managed block; rename or remove it first rather than have two entries "
+            "under one key"
+        )
+    commands_index, entry_indent = located
+    return spans, rest, commands_index, entry_indent
+
+
+def resolved_exclusions(config: Path) -> dict[str, str]:
+    """This repo's declined gates, validated against the registry.
+
+    A typo that silently installed the gate the repo meant to decline is exactly
+    the double-gating this feature prevents, so an unknown name is refused and
+    nothing is written. A malformed config is likewise not "no exclusions":
+    installing the full block over a repo that asked for a subset is the thing
+    this is for. The known names come from the registry, which is the only
+    enumeration left.
+    """
+    try:
+        excluded = load_house_rules(config.parent).excluded_gates
+    except HouseRulesError as exc:
+        raise Refused(str(exc)) from exc
+    unknown = sorted(set(excluded) - {entry.key for entry in GATES})
+    if unknown:
+        known = ", ".join(entry.key for entry in GATES)
+        raise Refused(
+            f"{config.parent} excludes unknown gate(s) {', '.join(unknown)}; known "
+            f"names are {known}"
+        )
+    return excluded
+
+
+def write_config(config: Path, updated: list[str], newline: str) -> None:
+    """Replace the file, keeping the line ending it arrived with."""
+    try:
+        with open(config, "w", encoding="utf-8", newline="") as handle:
+            handle.write(newline.join(updated) + newline)
+    except OSError as exc:
+        raise Refused(f"cannot write {config}: {exc}") from exc
+
+
+def announce(config: Path, args: argparse.Namespace) -> None:
+    """What this run is about to do, before it does it.
+
+    The installer edits a file it does not own, so the one thing an operator
+    needs is whether it touched anything and what it put there.
+    """
+    pin = f" · {COMMAND_NAME} {VERSION} (pinned)" if args.mode == MODE_PACKAGE else ""
+    print(f"install-workspace-hooks: mode {args.mode} · profile {args.profile}{pin}")
+    print(
+        "install-workspace-hooks: 1 command — "
+        f"{run_line(Path(args.gates_root), config.parent, args.mode, args.profile)}"
+    )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", required=True)
     parser.add_argument(
         "--gates-root",
         required=True,
-        help="Directory holding the gate scripts the managed block will invoke.",
+        help="Directory holding the gate scripts, for path mode.",
     )
     parser.add_argument("--check", action="store_true")
-    args = parser.parse_args()
-
-    config = Path(args.config)
-    original = config.read_text(encoding="utf-8").splitlines()
-    rest, existing = strip_managed_block(original)
-
-    located = find_commands_map(rest)
-    if located is None:
-        print(f"skip: {config} has no pre-commit commands map", file=sys.stderr)
-        return 1
-    collisions = colliding_commands(rest)
-    if collisions:
-        print(
-            f"skip: {config.parent} already defines {', '.join(collisions)} outside the "
-            "managed block; rename or remove it first rather than have two entries "
-            "under one key",
-            file=sys.stderr,
-        )
-        return 1
-
-    commands_index, entry_indent = located
-    try:
-        excluded = load_house_rules(config.parent).excluded_gates
-    except HouseRulesError as exc:
-        # A malformed config is not "no exclusions". Installing the full block
-        # over a repo that asked for a subset is the double-gating this is for.
-        print(f"skip: {exc}", file=sys.stderr)
-        return 1
-    unknown = sorted(set(excluded) - set(MANAGED_COMMAND_NAMES))
-    if unknown:
-        print(
-            f"skip: {config.parent} excludes unknown gate(s) {', '.join(unknown)}; "
-            f"known names are {', '.join(MANAGED_COMMAND_NAMES)}",
-            file=sys.stderr,
-        )
-        return 1
-    block = render_block(
-        Path(args.gates_root), entry_indent, repo_root=config.parent, excluded=excluded
+    parser.add_argument(
+        "--mode",
+        choices=MODES,
+        default=MODE_PATH,
+        help="path: invoke the runner out of this checkout (the default, and what "
+        "lore-eden's own hooks use). package: invoke it by name, for a repository "
+        "with no lore-eden checkout.",
     )
+    parser.add_argument(
+        "--profile",
+        default=DEFAULT_PROFILE,
+        help="The named gate set the installed command runs.",
+    )
+    return parser
 
-    if existing == block:
-        print(f"ok: {config.parent} already current")
-        return 0
-    if args.check:
-        state = "outdated" if existing else "missing"
-        print(f"{state}: {config.parent} managed block")
-        return 1
 
-    insert = end_of_commands_map(rest, commands_index, entry_indent)
-    updated = [*rest[:insert], *block, *rest[insert:]]
-    config.write_text("\n".join(updated) + "\n", encoding="utf-8")
-    print(f"{'refreshed' if existing else 'installed'}: {config.parent}")
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    config = Path(args.config)
+
+    if args.profile not in profiles.PROFILES:
+        known = ", ".join(profiles.PROFILE_NAMES)
+        return _refuse(f"unknown profile {args.profile!r}; known profiles are {known}")
+
+    try:
+        lines, newline = read_config(config)
+        spans, rest, commands_index, entry_indent = locate_target(config, lines)
+        block = render_block(
+            Path(args.gates_root),
+            entry_indent,
+            repo_root=config.parent,
+            excluded=resolved_exclusions(config),
+            mode=args.mode,
+            profile=args.profile,
+        )
+        announce(config, args)
+        # Exactly one block is the only state that can be "already current". Two
+        # is drift in its own right: every gate twice, and `--check` would
+        # otherwise compare against whichever copy came last.
+        existing = lines[spans[0][0] : spans[0][1] + 1] if len(spans) == 1 else []
+        if existing == block:
+            print(f"ok: {config.parent} managed block unchanged, already current")
+            return 0
+        if args.check:
+            print(f"{'outdated' if spans else 'missing'}: {config.parent} managed block")
+            return 1
+
+        insert = end_of_commands_map(rest, commands_index, entry_indent)
+        write_config(config, [*rest[:insert], *block, *rest[insert:]], newline)
+    except Refused as exc:
+        return _refuse(str(exc))
+
+    if spans:
+        was = sum(
+            commands_in([lines[i] for i in range(start, end + 1)]) for start, end in spans
+        )
+        print(
+            f"installed: {config.parent} — managed block replaced "
+            f"(was {was} commands, now 1)"
+        )
+    else:
+        print(f"installed: {config.parent} — managed block written (1 command)")
     return 0
 
 

@@ -11,20 +11,20 @@ It was the report. On 3.9 the first gate died at *import* time with::
     AttributeError: module 'ast' has no attribute 'match_case'
 
 which names neither the interpreter, nor the version needed, nor anything a
-reader could act on. And it does not stay inside lore-eden:
-``install-workspace-hooks.sh`` writes lefthook commands that run these gates
-with a bare ``python3``, so a consuming workspace whose ``python3`` predates
-3.10 got that traceback on every commit, from a repo it does not have checked
-out.
+reader could act on. And it does not stay inside lore-eden: a consuming workspace whose ``python3``
+predates 3.10 got that traceback on every commit, from a repo it does not have
+checked out.
 
-## Why a bare `python3` in the installed hook, still
+## Why the interpreter is still whichever one resolved the command
 
 Pinning the hook to an absolute interpreter path was considered and rejected:
 the path that is correct on the machine running the installer is wrong on
 everyone else's, and a hook that hard-codes ``/opt/homebrew/bin/python3.12``
 fails on a colleague's laptop in a way that is *harder* to read than this was.
-``python3`` is the right thing to invoke. What was missing is this module —
-being told, in one line, that the ``python3`` on PATH is too old and what to do
+So the installed block invokes ``lore-eden-gates`` by name (package mode) or
+``workspace-gates.sh`` out of a checkout (path mode), and in both the gates run
+under whatever interpreter started the runner. What was missing is this module —
+being told, in one line, that the interpreter in hand is too old and what to do
 about it.
 
 Nothing here may use syntax or attributes newer than the oldest interpreter it
@@ -64,9 +64,10 @@ def unsupported_interpreter_message(
         "The gates read `match` statements through AST node types that do not\n"
         f"exist before {needed}.\n"
         "\n"
-        "The lefthook block installed by install-workspace-hooks.sh runs these\n"
-        "gates with a bare `python3`, so this is whichever `python3` is first on\n"
-        f"PATH. Put a {needed}+ interpreter ahead of it and commit again."
+        "The installed hook runs `lore-eden-gates`, which starts the gates under\n"
+        "the interpreter that resolved it. Put a "
+        f"{needed}+ interpreter ahead of that\n"
+        "one on PATH and commit again."
     )
 
 

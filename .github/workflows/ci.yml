@@ -34,11 +34,10 @@ jobs:
         with:
           node-version: "20"
           cache: npm
-          cache-dependency-path: gates/package-lock.json
+          cache-dependency-path: gates/lore_eden_gates/package-lock.json
 
-      - name: Install the TypeScript gate's parser
-        working-directory: gates
-        run: npm ci
+      - name: Install the TypeScript gates' parser
+        run: python3 gates/lore_eden_gates/cli.py bootstrap-node
 
       # The two diff filters drive these. Absent, they refuse rather than
       # reporting no growth — correct, but it makes the job useless, so CI
@@ -159,11 +158,10 @@ jobs:
         with:
           node-version: "20"
           cache: npm
-          cache-dependency-path: gates/package-lock.json
+          cache-dependency-path: gates/lore_eden_gates/package-lock.json
 
-      - name: Install the TypeScript gate's parser
-        working-directory: gates
-        run: npm ci
+      - name: Install the TypeScript gates' parser
+        run: python3 gates/lore_eden_gates/cli.py bootstrap-node
 
       # The two diff filters drive these. Absent, they refuse rather than
       # reporting no growth — correct, but it makes the job useless, so CI
@@ -243,41 +241,41 @@ jobs:
             base="origin/${{ github.event.pull_request.base.ref }}"
           fi
           echo "scope=branch base=$base"
-          for gate in \
-            py_organization_check.py \
-            py_silent_except_check.py \
-            py_git_subprocess_check.py \
-            py_defensive_normalization_check.py \
-            css_organization_check.py \
-            sh_shellcheck_check.py \
-            data_format_check.py
-          do
-            echo "--- $gate"
-            python3 "gates/lore_eden_gates/$gate" --repo "$PWD" --scope branch --base "$base"
-          done
-          for gate in \
-            ts_organization_check.cjs \
-            ts_no_silent_failures_check.cjs \
-            ts_ux_states_check.cjs \
-            css_motion_check.cjs
-          do
-            echo "--- $gate"
-            node "gates/lore_eden_gates/$gate" --repo "$PWD" --scope branch --base "$base"
-          done
-          # Named explicitly: discovery is confined to the TypeScript project
-          # directory, and the gates' own `.cjs` are not in it. Without this CI
-          # would be the only place that never read the `.cjs` files the
-          # coverage check claims are graded. Only the gates that grade `.cjs`:
-          # the UX gate's rules are about JSX, which a `.cjs` cannot contain.
-          for gate in ts_organization_check.cjs ts_no_silent_failures_check.cjs; do
-            echo "--- $gate (grading the gates' own .cjs)"
-            node "gates/lore_eden_gates/$gate" --repo "$PWD" \
-              --scope branch --base "$base" gates/lore_eden_gates/*.cjs
-          done
+          # One profile, by name. This step used to hold two hand-written loops
+          # naming eleven gate scripts — a fourth enumeration of the gate list,
+          # which is how six gates came to run at pre-commit and never in CI. The
+          # list lives in gates/lore_eden_gates/registry.py and nothing here
+          # names a gate.
+          python3 gates/lore_eden_gates/cli.py run \
+            --profile full --surface ci --repo "$PWD" --scope branch --base "$base"
           # Not diff-scoped and not per-file: it asks whether anything grades
-          # each tracked path at all, which is a property of the repository.
+          # each tracked path at all, which is a property of the repository, so
+          # it has no suffixes to narrow by and belongs to no profile.
           echo "--- gate_coverage_check.py"
           python3 gates/lore_eden_gates/gate_coverage_check.py --repo "$PWD"
+
+      # Discovery is confined to the TypeScript project directory, and the gates'
+      # own `.cjs` are not in it — so without this step CI would be the only
+      # place that never read the `.cjs` files the coverage check claims are
+      # graded. Explicit paths, outside the profile, because the profile grades
+      # the repository and this grades the library's own sources.
+      - name: Grade the gates' own .cjs sources
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            base="${{ github.event.before }}"
+            case "$base" in
+              ""|0000000000000000000000000000000000000000) base="HEAD~1" ;;
+            esac
+          else
+            base="origin/${{ github.event.pull_request.base.ref }}"
+          fi
+          # Only the two that grade a `.cjs`: the UX gate's rules are about JSX,
+          # which a `.cjs` cannot contain.
+          node gates/lore_eden_gates/ts_organization_check.cjs --repo "$PWD" \
+            --scope branch --base "$base" gates/lore_eden_gates/*.cjs
+          node gates/lore_eden_gates/ts_no_silent_failures_check.cjs --repo "$PWD" \
+            --scope branch --base "$base" gates/lore_eden_gates/*.cjs
 
       # A real repository with the file untracked, so it is graded whole. Pointing
       # the gate at a loose file under $PWD instead scopes it to the staged diff,

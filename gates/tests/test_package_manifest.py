@@ -140,6 +140,26 @@ class TestEveryGateTheRegistryNamesIsInTheWheel:
         }
 
 
+class TestTheVersionIsOneLiteral:
+    """`--require-version` compares against `version.VERSION`, and the wheel is
+    built from `pyproject.toml`'s. Two literals, so the one thing worth asserting
+    is that they agree — a consumer pinned to the published version and refused by
+    the installed one would be told to fix an end that is already right."""
+
+    def test_the_project_metadata_and_the_module_agree(self):
+        import re
+
+        from version import VERSION
+
+        declared = re.search(
+            r'^version\s*=\s*"([^"]+)"',
+            (GATES_ROOT / "pyproject.toml").read_text(encoding="utf-8"),
+            re.MULTILINE,
+        )
+        assert declared is not None, "pyproject.toml declares no literal version"
+        assert declared.group(1) == VERSION
+
+
 class TestTheCommandIsDeclaredAndInstallable:
     def test_the_wheel_declares_the_entry_point(self, manifest, wheel: Path):
         entry_points = [name for name in manifest if name.endswith("entry_points.txt")]
@@ -191,8 +211,10 @@ class TestTheCommandIsDeclaredAndInstallable:
             [str(installed / "bin" / "python"), "-m", "pip", "freeze"],
             capture_output=True, text=True, check=False,
         )
+        # A wheel installed by path is frozen as `name @ file:///…` (PEP 610),
+        # not `name==version`, so the name has to be taken before either.
         installed_names = {
-            line.split("==")[0].lower().replace("_", "-")
+            line.split("==")[0].split(" @ ")[0].strip().lower().replace("_", "-")
             for line in result.stdout.splitlines()
             if line.strip()
         }

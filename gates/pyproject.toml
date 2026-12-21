@@ -12,6 +12,12 @@ dependencies = []
 [project.optional-dependencies]
 dev = ["pytest>=8.3.0"]
 
+# The whole point of the package: a repository with no lore-eden checkout gets
+# `lore-eden-gates` on PATH and invokes the gates by profile name. Without this
+# the wheel installed a library nothing could start.
+[project.scripts]
+lore-eden-gates = "lore_eden_gates.cli:main"
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
@@ -20,7 +26,17 @@ build-backend = "setuptools.build_meta"
 packages = ["lore_eden_gates"]
 
 [tool.setuptools.package-data]
-lore_eden_gates = ["*.cjs"]
+# `package.json`/`package-lock.json` live INSIDE the package because
+# `package-data` maps package names to globs inside the package directory, and
+# setuptools states there is no supported facility to ship data files from
+# outside one. Before the move the wheel contained neither, so package mode
+# could not bootstrap the TypeScript gates' parser at all.
+#
+# `README.md` is here because every refusal this library prints ends at
+# `gates/README.md#profiles-and-environments`, which has to resolve in a
+# consumer repository that has no lore-eden checkout. The file beside this
+# comment is a symlink to the one at the project root — one document, shipped.
+lore_eden_gates = ["*.cjs", "package.json", "package-lock.json", "README.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
