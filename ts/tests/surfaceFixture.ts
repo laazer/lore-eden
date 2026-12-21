@@ -132,17 +132,17 @@ function newestMtime(files: string[]): number {
  */
 export const requireFreshDist = memo((): string[] => {
   if (!existsSync(DIST)) {
-    throw new Error('ts/dist does not exist — run `npm run build` in ts/ before `npm test`.');
+    throw new Error('ts/dist does not exist, so tests/globalSetup.ts did not run or did not finish: run the suite through vitest (`npm test`), which builds it.');
   }
   const emitted = filesUnder(DIST);
   if (emitted.length === 0) {
-    throw new Error('ts/dist is empty — run `npm run build` in ts/ before `npm test`.');
+    throw new Error('ts/dist is empty, so tests/globalSetup.ts did not run or did not finish: run the suite through vitest (`npm test`), which builds it.');
   }
   const newestSrc = newestMtime(sourceFiles());
   const newestDist = newestMtime(emitted);
   if (newestSrc > newestDist) {
     throw new Error(
-      'ts/dist is older than ts/src — run `npm run build` in ts/ before `npm test`. ' +
+      'ts/dist is older than ts/src, so tests/globalSetup.ts did not run or did not finish: run the suite through vitest (`npm test`), which builds it. ' +
         'A stale dist makes every assertion about the build output a claim about ' +
         'a previous commit.',
     );

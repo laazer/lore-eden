@@ -86,11 +86,11 @@ import { ContainerPane } from '@lore-eden/ui/panes';
 import '@lore-eden/ui/styles.css';
 ```
 
-Build the package before running its tests — the build-output tests read
-`dist/` and fail, rather than skip, when it is missing:
+The build-output tests read `dist/`. The suite builds it first whenever it is
+missing or older than `src/`, so no separate build step is needed:
 
 ```bash
-cd ts && npm run build && npm test
+cd ts && npm test
 ```
 
 ## Tokens
