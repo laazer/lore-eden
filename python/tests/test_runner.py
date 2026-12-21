@@ -282,6 +282,7 @@ class TestReportParsing:
 
 
 def _silent_outcome():
-    from lore_eden.agents import BridgeOutcome, ProcessResult
+    from lore_eden.agents import BridgeOutcome
+    from lore_eden.execution import TurnResult
 
-    return BridgeOutcome(result=ProcessResult(returncode=0, stdout="", stderr=""))
+    return BridgeOutcome(result=TurnResult(returncode=0, stdout="", stderr=""))

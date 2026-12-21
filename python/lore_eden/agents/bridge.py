@@ -10,8 +10,14 @@ handshake is unforgiving in ways that are invisible until they bite. A response
 must carry the request's own id. An approval with an empty ``updatedInput``
 silently strips the agent's arguments. A denial still has to be *sent*, because
 an agent waiting on an answer that never comes hangs rather than exits. And the
-answer has to go out while the process is still running, which means writing to
-stdin from inside the read loop.
+answer has to go out while the turn is still running, which means writing into
+it from inside the read loop.
+
+Nothing here knows how the turn runs. What it holds is a
+:class:`~lore_eden.execution.protocols.TurnHandle` — not the process object it
+used to hold, and not an ``Any`` standing in for one, which is how that object
+rode up this seam while every structural check stayed green. A handle with no
+pipes and no pid is enough to drive this loop, which is the claim.
 """
 
 from __future__ import annotations
@@ -22,14 +28,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from lore_eden.agents.launch import LaunchPolicySource
 from lore_eden.agents.policy import PermissionDecision, PermissionPolicy, deny_all
-from lore_eden.agents.process import (
-    DEFAULT_HARD_CAP_MULTIPLIER,
-    ProcessResult,
-    ProcessSupervisor,
-    TimeoutKind,
-    close_stdin,
-)
 from lore_eden.agents.protocol import (
     ToolPermissionRequest,
     build_control_response,
@@ -39,13 +39,21 @@ from lore_eden.agents.protocol import (
     result_payload_status,
     session_id_from,
 )
+from lore_eden.execution.protocols import ExecutionBackend, TurnHandle
+from lore_eden.execution.records import (
+    DEFAULT_HARD_CAP_MULTIPLIER,
+    StagedPaths,
+    TimeoutKind,
+    TurnResult,
+)
+from lore_eden.execution.supervisor import TurnSupervisor
 
 
 @dataclass
 class BridgeOutcome:
     """What happened, in terms a caller can act on."""
 
-    result: ProcessResult
+    result: TurnResult
     #: Session the agent announced, for a later resume. Empty when it did not.
     session_id: str = ""
     #: True when the agent emitted a result event saying it failed.
@@ -107,20 +115,33 @@ class PermissionBridge:
     on_message: Callable[[dict[str, Any]], None] | None = None
     #: What a denial says when the policy gives no message of its own.
     denial_default: str = "Denied"
+    #: Forwarded to the supervisor untouched. `launch_policy`, not `policy`:
+    #: that name is taken above, by a `PermissionPolicy`, which decides what a
+    #: running agent may do rather than whether it may start.
+    launch_policy: LaunchPolicySource | None = None
+    #: Where the turn runs. ``None`` leaves the choice to the supervisor, which
+    #: resolves it per call — so this module names no transport and loads none.
+    backend: ExecutionBackend | None = None
+    #: Where the turn's payload was staged, if it has one. Staged by whoever
+    #: built the argv, because the command names the staged paths.
+    staged: StagedPaths | None = None
 
     def run(self, *, stdin_text: str | None = None) -> BridgeOutcome:
-        supervisor = ProcessSupervisor(
+        supervisor = TurnSupervisor(
             argv=self.argv,
+            backend=self.backend,
             cwd=self.cwd,
             env_overlay=self.env_overlay,
             idle_timeout=self.idle_timeout,
             hard_cap_multiplier=self.hard_cap_multiplier,
             cancelled=self.cancelled,
+            launch_policy=self.launch_policy,
+            staged=self.staged,
         )
 
         state = _RunState()
 
-        def handle(line: str) -> None:
+        def consume(line: str) -> None:
             payload = parse_stream_line(line)
             if payload is None:
                 return
@@ -153,13 +174,15 @@ class PermissionBridge:
             )
             self._flush(state)
 
-        def started(proc: Any) -> None:
-            state.proc = proc
+        def started(running: TurnHandle) -> None:
+            state.handle = running
 
-        result = supervisor.run(stdin_text=stdin_text, on_line=handle, on_started=started)
+        result = supervisor.run(stdin_text=stdin_text, on_line=consume, on_started=started)
 
-        if state.proc is not None:
-            close_stdin(state.proc)
+        if state.handle is not None:
+            # An agent left waiting on input it will never get hangs rather
+            # than exits, and closing something already gone is not a failure.
+            state.handle.close_stdin()
 
         return BridgeOutcome(
             result=result,
@@ -170,43 +193,38 @@ class PermissionBridge:
         )
 
     def _flush(self, state: _RunState) -> None:
-        """Write queued responses to the agent's stdin.
+        """Write queued responses into the running turn.
 
-        Queued and flushed rather than written inline so a process that died
-        between the request and the answer does not raise out of the read loop —
-        the run has already failed, and a BrokenPipeError on top of it reports
-        the wrong cause.
+        Queued and flushed rather than written inline, and the handle answers
+        whether it sent rather than raising: a turn that died between the
+        request and the answer must not raise out of the read loop — the run
+        has already failed, and a broken pipe on top of it names the wrong
+        cause.
         """
-        proc = state.proc
-        if proc is None or proc.stdin is None:
+        handle = state.handle
+        if handle is None:
             return
         while state.pending_responses:
             message = state.pending_responses.pop(0)
-            try:
-                proc.stdin.write(json.dumps(message) + "\n")
-                proc.stdin.flush()
-            except (OSError, ValueError):
-                # The agent is gone. Put nothing back: there is no one to answer,
-                # and retrying would spin.
+            if not handle.write_line(json.dumps(message)):
+                # The agent is gone. Put nothing back: there is no one to
+                # answer, and retrying would spin.
                 state.pending_responses.clear()
                 return
 
     def steer(self, state: _RunState, prompt: str) -> bool:
         """Send a message into a running agent. False when it could not be sent."""
-        proc = state.proc
-        if proc is None or proc.stdin is None:
+        handle = state.handle
+        if handle is None:
             return False
-        try:
-            proc.stdin.write(json.dumps(build_user_message(prompt, session_id=state.session_id)) + "\n")
-            proc.stdin.flush()
-        except (OSError, ValueError):
-            return False
-        return True
+        return handle.write_line(
+            json.dumps(build_user_message(prompt, session_id=state.session_id))
+        )
 
 
 @dataclass
 class _RunState:
-    proc: Any = None
+    handle: TurnHandle | None = None
     session_id: str = ""
     reported_failure: bool = False
     saw_result: bool = False

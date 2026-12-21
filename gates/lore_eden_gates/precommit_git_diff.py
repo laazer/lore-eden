@@ -871,6 +871,14 @@ def announce_ungraded_submodules(label: str, repo: Path, scope: ResolvedScope) -
         )
 
 
+#: How a whole-tree run reads in the `examined N file(s) — …` line. Its own
+#: constant because the one thing it must never do is borrow a diff scope's
+#: wording: a 126-file whole-repository audit announced as "staged changes" is
+#: the misleading pass this library exists to remove, with the count lending it
+#: credibility.
+WHOLE_TREE_DESCRIPTION = "every tracked file, graded whole"
+
+
 def resolve_gate_scope(
     *,
     label: str,
@@ -879,6 +887,7 @@ def resolve_gate_scope(
     base_ref: str,
     explicit_files: Iterable[Path],
     select: GateFileSelector,
+    whole_tree: bool = False,
 ) -> GateRun:
     """Resolve, filter, count, announce and diff — the whole preamble, once.
 
@@ -886,6 +895,20 @@ def resolve_gate_scope(
     already scoped the run, so only the gate's own filter applies; the scope
     line still names the scope that was asked for rather than assuming the
     index. Otherwise the diff decides, via `resolve_scope`.
+
+    ``whole_tree`` is for the audit shape: the caller read the index itself and
+    wants every one of those files graded end to end, not just the lines a diff
+    touched. It cannot be expressed by passing that list as ``explicit_files``,
+    and the reason is worth stating because it is invisible at the call site —
+    ``discovered`` is computed as "no candidates were handed in", so a
+    repository with nothing tracked hands in an empty list, flips ``discovered``
+    back to True, and the run silently becomes the diff-scoped one: grading
+    *untracked* files whole-file while the scope line claims to have read the
+    index. So the flag forces ``discovered=False`` regardless of the list's
+    length, takes `WHOLE_TREE_DESCRIPTION` over any diff scope's wording, and
+    skips the touched-line diff entirely — a whole-tree caller has no use for
+    it, and computing it would leave `GateRun.touched_lines` returning the empty
+    set, which is the vacuous answer rather than the unbounded one.
     """
     if diff_scope not in DIFF_SCOPES:
         # Coercing an unrecognised `--scope` to `staged` made a typo examine the
@@ -895,10 +918,12 @@ def resolve_gate_scope(
             f"unknown scope {diff_scope!r}; expected one of {', '.join(DIFF_SCOPES)}"
         )
     candidates = list(explicit_files)
-    discovered = not candidates and repo is not None
+    discovered = not whole_tree and not candidates and repo is not None
     if discovered:
         scope = resolve_scope(repo, diff_scope, base_ref)
         candidates = [repo / rel for rel in scope.paths]
+    elif whole_tree:
+        scope = ResolvedScope(diff_scope, base_ref, [], WHOLE_TREE_DESCRIPTION)
     else:
         scope = ResolvedScope(diff_scope, base_ref, [], describe_scope(diff_scope, base_ref))
     files = select(repo, candidates, discovered)
@@ -920,7 +945,7 @@ def resolve_gate_scope(
     additions: dict[str, set[int]] = {}
     untracked: frozenset[str] = frozenset()
     numstat = DiffNumstat({}, frozenset())
-    if repo is not None and files:
+    if repo is not None and files and not whole_tree:
         diff = git_diff_cached(repo, scope.diff_scope, scope.base_ref)
         additions = {
             path: {ln for ln, _ in items} for path, items in parse_staged_additions(diff).items()

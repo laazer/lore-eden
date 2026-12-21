@@ -39,7 +39,7 @@ from typing import Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
-from lore_eden.instances.models import InstanceKind, InstanceRecord
+from lore_eden.instances.models import InstanceKind, InstanceRecord, RegistrationSource
 from lore_eden.instances.ports import DEFAULT_PORT_RANGE
 from lore_eden.instances.registry import FileInstanceRegistry, slugify
 from lore_eden.instances.templates import (
@@ -52,6 +52,7 @@ from lore_eden.instances.templates import (
     resolve_params,
 )
 from lore_eden.instances.worktrees import Worktree
+from lore_eden.supervision import Liveness
 
 #: Parameter keys every spec template offers; a spec may not declare its own.
 WORKTREE_PARAM = "worktree"
@@ -225,11 +226,20 @@ class SpecTemplate:
         self._registry = registry
 
     def _targets(self, registry: FileInstanceRegistry) -> list[InstanceRecord]:
-        return [
-            record
-            for record in registry.scan(self.project).records
-            if record.kind == InstanceKind.SERVER and registry.is_alive(record)
-        ]
+        """The servers a client may be launched against.
+
+        Requires a *proved* live identity, not merely "not proved dead": a
+        client is launched with the chosen server's URL baked into its
+        environment, so offering one whose identity cannot be proved aims a
+        long-lived process at a port someone else may now hold.
+        """
+        with registry.probe.memoised():
+            return [
+                record
+                for record in registry.scan(self.project).records
+                if record.kind == InstanceKind.SERVER
+                and registry.liveness(record).liveness is Liveness.ALIVE
+            ]
 
     def _info(self, registry: FileInstanceRegistry) -> tuple[TemplateInfo, dict[str, Worktree]]:
         trees = {str(tree.path): tree for tree in self._worktrees()}
@@ -245,7 +255,11 @@ class SpecTemplate:
             *self.spec.params,
         ]
         if self.spec.target is not None:
-            choices = [record.id for record in self._targets(registry) if record.managed]
+            choices = [
+                record.id
+                for record in self._targets(registry)
+                if record.registration is RegistrationSource.LAUNCHER
+            ]
             if self.spec.target.allow_main:
                 choices.insert(0, MAIN_TARGET)
             params.append(
@@ -267,12 +281,31 @@ class SpecTemplate:
         return self._info(self._registry)[0]
 
     def _resolve_target(self, registry: FileInstanceRegistry, ref: str) -> InstanceRecord:
+        """The server this launch will point at, or why it cannot be pointed.
+
+        An unprovable target gets its own refusal. "server x is no longer
+        running" is a claim about a *proved* dead server and is false here —
+        nobody knows whether it is running — and a refusal that misreports why
+        sends the operator off to relaunch a server that may be serving on
+        that port right now.
+        """
         record = registry.find_main(self.project) if ref == MAIN_TARGET else registry.get(ref)
-        if record is None or not registry.is_alive(record):
-            if ref == MAIN_TARGET:
-                raise TemplateParamError(f"no main server of {self.project} is registered and running")
-            raise TemplateParamError(f"server {ref} is no longer running")
+        if record is None:
+            return self._no_target(ref)
+        liveness = registry.liveness(record).liveness
+        if liveness is Liveness.UNKNOWN:
+            raise TemplateParamError(
+                f"cannot prove server {ref} is still the same process, so nothing will be "
+                f"launched against it"
+            )
+        if liveness is not Liveness.ALIVE:
+            return self._no_target(ref)
         return record
+
+    def _no_target(self, ref: str) -> InstanceRecord:
+        if ref == MAIN_TARGET:
+            raise TemplateParamError(f"no main server of {self.project} is registered and running")
+        raise TemplateParamError(f"server {ref} is no longer running")
 
     def build(self, request: LaunchRequest, ctx: LaunchContext) -> LaunchSpec:
         info, trees = self._info(ctx.registry)

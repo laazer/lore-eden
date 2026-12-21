@@ -34,6 +34,13 @@ export interface InstancesClient {
   health(id: string): Promise<InstanceHealth>;
   logs(id: string, tail?: number): Promise<InstanceLogs>;
   stop(id: string): Promise<void>;
+  /**
+   * Remove the record and nothing else.
+   *
+   * A POST to its own path rather than a flag on the DELETE that stops the
+   * process: the two do different things and must not be one request apart.
+   */
+  forget(id: string): Promise<void>;
 }
 
 async function failure(response: Response): Promise<InstancesApiError> {
@@ -76,5 +83,6 @@ export function createInstancesClient(
     health: (value) => call(`/${id(value)}/health`),
     logs: (value, tail = 200) => call(`/${id(value)}/logs?tail=${tail}`),
     stop: (value) => call(`/${id(value)}`, { method: 'DELETE' }),
+    forget: (value) => call(`/${id(value)}/forget`, { method: 'POST' }),
   };
 }

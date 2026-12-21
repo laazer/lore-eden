@@ -27,7 +27,11 @@ out, and leaving it out lets a long-lived refresh token be used as an access
 token everywhere.
 
 Revocation is the host's: `jti` is issued so a host can store and blacklist it.
-A JWT cannot be un-issued by the library that made it.
+A JWT cannot be un-issued by the library that made it. Where that is not good
+enough — a credential for one unit of work, scoped, lasting minutes, and
+revocable in bulk without a store to consult — see
+`lore_eden.security.capabilities`, whose signing key is derived per work unit so
+rotating it un-issues every token for that unit at once.
 """
 
 from __future__ import annotations

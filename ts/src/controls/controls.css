@@ -104,6 +104,15 @@
   border-color: var(--crit);
 }
 
+/* Vertical resize only: a textarea dragged wider than its column pushes the
+   layout sideways, and nothing about prose needs the width. */
+.le-textarea {
+  display: block;
+  resize: vertical;
+  min-height: calc(var(--sp-6) * 2);
+  line-height: 1.5;
+}
+
 .le-field {
   display: flex;
   flex-direction: column;

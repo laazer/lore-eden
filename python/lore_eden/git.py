@@ -34,14 +34,27 @@ needs the same treatment. :func:`scrubbed_env` is public for that.
 stdlib-only and installed by filesystem path while this package is installed by
 pip — neither can import the other. `tests/test_git.py` asserts the two lists
 agree, so the duplication is guarded rather than merely regretted.
+
+## Why `subprocess` is imported inside the two spawners
+
+This module is also where the scrub *lists* live, and `lore_eden.environment`
+reads them — which puts this module in the import graph of the sanitizer, and
+so of every layer above an execution backend. Nothing up there may pull a
+spawner in, and that is measured in a fresh interpreter
+(`tests/test_execution_import_boundary.py`), so a module-scope import here
+would fail it from several files away. The two functions that actually spawn
+import it where they spawn.
 """
 
 from __future__ import annotations
 
 import os
-import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:  # pragma: no cover - see the module docstring
+    import subprocess
 
 #: Variables that rebind git to a different repository, index, object store or
 #: pathspec root. `GIT_DIR`/`GIT_WORK_TREE` are the ones that caused the
@@ -101,6 +114,8 @@ def run_git(
     answer — "not a repository", "no such ref" — rather than a failure, and
     call sites that want the raise ask for it.
     """
+    import subprocess  # noqa: PLC0415 - see the module docstring
+
     return subprocess.run(  # noqa: S603 - argv is caller-supplied, never a shell string
         ["git", *args],
         cwd=str(cwd) if cwd is not None else None,
@@ -128,6 +143,8 @@ def run_gh(
     the gate names two commands and a caller reading ``run_git(["pr", "view"])``
     would rightly be confused.
     """
+    import subprocess  # noqa: PLC0415 - see the module docstring
+
     return subprocess.run(  # noqa: S603 - argv is caller-supplied, never a shell string
         ["gh", *args],
         cwd=str(cwd) if cwd is not None else None,

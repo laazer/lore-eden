@@ -16,25 +16,21 @@ parameter — and getting it wrong is the failure mode to watch for.
 from __future__ import annotations
 
 import logging
-import os
 import re
 import shlex
-import subprocess
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from pydantic import BaseModel, Field
 
+from lore_eden.git import scrubbed_env
 from lore_eden.workflow.models import GateOutcome, WorkflowStageDef
 
 logger = logging.getLogger(__name__)
 
 #: A gate that has not finished by now is a machine problem, not a code problem.
 GATE_TIMEOUT_SECONDS = 300
-
-#: Variables that bind git to a repository regardless of `cwd`.
-_GIT_LOCATION_ENV_VARS = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY")
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
@@ -52,8 +48,13 @@ def scrubbed_git_env() -> dict[str, str]:
     pointing at another checkout. A gate aimed at the wrong repository examines
     nothing and exits 0 — a pass over unread work, which is worse than a
     failure.
+
+    The set of variables that do that belongs to `lore_eden.git`, which records
+    why each one is in it; this is a second caller, not a second scrub. It was
+    one — a four-name fork that missed `GIT_CONFIG_COUNT` and the numbered
+    config pairs entirely — and that is what delegating here deletes.
     """
-    return {k: v for k, v in os.environ.items() if k not in _GIT_LOCATION_ENV_VARS}
+    return scrubbed_env()
 
 
 class GatesConfig(BaseModel):
@@ -149,6 +150,13 @@ def run_command(command: str, cwd: Path) -> GateRunResult:
             message="empty gate command",
             command=command,
         )
+    # Imported here rather than at module scope. `runner/stage_runner.py`
+    # imports this module for `GatesConfig`, and nothing above an execution
+    # backend may pull a spawner into its import graph — which is measured in a
+    # fresh interpreter, so a module-scope import here would fail it from two
+    # files away. See `tests/test_execution_import_boundary.py`.
+    import subprocess  # noqa: PLC0415
+
     try:
         completed = subprocess.run(
             argv,

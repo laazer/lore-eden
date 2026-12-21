@@ -279,7 +279,8 @@ from lore_eden.agents import CliAdapter, InvocationRequest, build_invocation, cl
 request = InvocationRequest(
     adapter=CliAdapter.CLAUDE,
     workspace_root=repo,
-    prompt_file=prompt_path,
+    system_prompt=instructions,      # the text; the backend says where it landed
+    staged=staged,                   # `backend.stage(TurnPayload(...))`
     interactive=True,          # hold stdin open so the bridge can answer
     model="opus",
     effort="high",
@@ -323,6 +324,105 @@ on the host, and retrying gets the same silence.
 `claude_oauth_env` returns `{}` when there is no token rather than raising: an
 interactive host may be authenticated another way, and guessing that this is
 broken would break it.
+
+
+## What a launch is allowed to be
+
+A launch policy is read **per launch**, not per supervisor. `launch_policy`
+takes either a `LaunchPolicy` or a callable that produces one, and the callable
+is asked again on every `run()` — so a policy a host revokes stops applying from
+the next launch rather than from the next process.
+
+```python
+from lore_eden.agents import (
+    CredentialMode, EnvironmentPolicy, LaunchPolicy, PreflightFailed,
+)
+from lore_eden.execution.supervisor import TurnSupervisor
+
+def require_workspace(context):
+    if "PATH" not in context.env:
+        raise PreflightFailed("the sanitizer took PATH")
+
+result = TurnSupervisor(
+    argv=invocation.argv,
+    launch_policy=LaunchPolicy(
+        preflight=require_workspace,
+        environment_policy=EnvironmentPolicy(credential_mode=CredentialMode.OFF),
+    ),
+).run()
+
+if result.refused:
+    print(result.launch_refused)      # why; `stderr` is empty, nothing ran
+print(result.removed_env)             # names of what was stripped, never values
+```
+
+### The preflight
+
+The library owns *when* it runs — once per launch, after the child environment
+is computed and before the process starts. The host owns *what* it checks. It is
+handed a `LaunchContext(argv, cwd, env)` whose `env` **is** the environment the
+child will receive, already sanitized and already overlaid, so a preflight can
+assert on `PATH` and mean it.
+
+**Any** exception refuses the launch, not only `PreflightFailed`: a preflight
+that crashed has not established the condition it exists to check, and a
+handler keyed to the library's own type would let an `OSError` out of a host's
+repair step escape into a caller with no `try`. `run()` itself does not raise —
+a refusal is an outcome of the run — and returns
+`TurnResult(returncode=None, launch_refused=<reason>)`, where `refused` is
+`True`. `KeyboardInterrupt` and `SystemExit` still propagate. A missing binary
+also reports `returncode=None`, which is why `launch_refused` is a field of its
+own rather than something a caller infers.
+
+### Two layers over the environment
+
+`sanitize_environment(base, policy)` is a pure function over a mapping — no
+ambient read, no mutation of the input, no `subprocess` anywhere near it — so a
+backend that *constructs* a child environment calls the same code.
+
+**Layer A, the boundary strip, cannot be disabled.** No mode and no allowlist
+turns it off, and `EnvironmentPolicy` has no field that could: a boundary key
+named explicitly in `credential_allowlist` under `STRICT` is still removed. The
+reason is correctness rather than secrecy — a child that inherits
+`LORE_EDEN_INSTANCE_ID` declines to register itself, so the parent's record
+silently stands in for it. The default set is exactly that variable and
+`LORE_EDEN_INSTANCES_DIR`, imported from `lore_eden.env_names` — a leaf that
+imports nothing, so reaching the two names costs no package — rather than
+restated. Git's location variables are **not** in the default (they are
+git's bindings, not the control plane's identity) but are offered as
+`GIT_BOUNDARY_KEYS` / `GIT_BOUNDARY_PREFIXES`, imported from `lore_eden.git`,
+for a host that adds them:
+
+```python
+from lore_eden.environment import GIT_BOUNDARY_KEYS
+
+policy = EnvironmentPolicy(
+    boundary_keys=EnvironmentPolicy().boundary_keys + GIT_BOUNDARY_KEYS,
+)
+```
+
+**Layer B, the credential policy, is the host's choice, and
+`CredentialMode.OFF` is the default.** That default is a fact about this
+library, not a preference: `claude_oauth_env` above exists to *inject*
+`CLAUDE_CODE_OAUTH_TOKEN`, so a credential-stripping default would remove the
+variable the documented happy path depends on — and its failure mode is exactly
+the silent exit-0 that `BridgeOutcome.ok`'s `saw_result` requirement exists to
+catch. `CredentialMode.SCRUB` matches a keyword vocabulary at `_`-delimited
+segment boundaries of a variable **name** and never reads a value, so `MONKEY`
+and `TOKENIZER_PARALLELISM` survive while `AWS_SECRET_ACCESS_KEY` does not. It
+is a **heuristic**; a host that needs certainty uses `CredentialMode.STRICT`
+with a `credential_allowlist`. Neither mode can remove the system variables a
+child needs in order to run (`PROTECTED_SYSTEM_KEYS`, plus every `LC_*`) — a
+floor, not an exhaustive answer. `credential_mode_from_environment(env)` returns
+`SCRUB` under CI and `OFF` otherwise, offered as a helper a host calls so the
+choice stays visible in host code.
+
+The order is base → Layer A → Layer B → `env_overlay` **last**. The overlay is
+the launcher speaking and outranks both layers, which is how a launcher gives a
+child a boundary variable of its own on purpose; a key the overlay reinstated is
+absent from `removed_env`, because the child received it. With no policy and no
+overlay, `environment()` still returns `None` — inherit unchanged, rather than a
+snapshot of `os.environ` taken at import time.
 
 
 ## Telling an agent what to do
@@ -562,6 +662,551 @@ same version. Each guards its own changes and is safe to re-run, which is why th
 is no ledger table: a ledger is one more thing that can disagree with the schema it
 describes.
 
+## Supervising work that is not a local subprocess
+
+`lore_eden.supervision` is the harness a supervisor is built out of when the
+thing it supervises might not be a process on this machine. One backend ships
+with it — a local process group — but the liveness contract is deliberately not
+pid-shaped, because a container, a pod or a queue lease has no pid at all.
+
+```python
+from lore_eden.supervision import (
+    InMemorySupervisionStore,
+    Liveness,
+    LocalProcessBackend,
+    SignalGroupReclaim,
+    SupervisedRecord,
+    reaping_supervisor,
+    run_command,
+    supervisor,
+)
+from lore_eden.supervision import PsIdentity
+
+probe = PsIdentity(run_command)
+store = InMemorySupervisionStore()
+backend = LocalProcessBackend(store, probe)
+
+# A looking handle. It has no `reclaim` attribute at all.
+reader = supervisor(backend)
+assert not hasattr(reader, "reclaim")
+
+# A reaping one cannot be built without being handed the means to reap.
+reaper = reaping_supervisor(SignalGroupReclaim(probe), backend)
+```
+
+Three shapes are worth knowing before reading the modules:
+
+**Liveness has three answers.** `records` holds every enum in the package:
+`Liveness` is `alive` / `dead` / `unknown`, each with a `LivenessReason`. A
+local backend answers `dead` only from a probe that proves process identity —
+the kernel instance the token named is gone, no process holds its pid in a
+namespace that *is* this one, or the recorded start value has changed — and
+never from a bare PID existence check. The inverse is stricter and also holds:
+`alive` never follows from pid existence alone, so a pid that exists with an
+unreadable start value is `unknown`. A caller that needs a binary answer rounds
+it at its own call site, explicitly.
+
+**A record separates where to reach it from who owns it.** `SupervisedRecord`'s
+discovery half — `backend_id`, `address`, `labels` — can outlive the process it
+describes, which is why none of it proves anything. Its `identity_token` cannot,
+and `protocols` publishes the comparison as the predicate of a single
+conditional write:
+
+```python
+store.reclaim_if_owned(record_id, identity_token=..., expected_version=..., change=...)
+```
+
+There is no `load`/`save` pair and no `atomic()`: read-then-check-then-act *is*
+the defect. `memory_store` and `file_store` implement that statement — the
+second holding one `flock` across the comparison and the write — and one
+conformance suite covers both, so the call cannot have two answers on two hosts.
+
+**Reaping is the type of the handle, not a flag.** `harness` publishes
+`SupervisorView` and `ReapingSupervisor`; the second takes a `ReclaimAuthority`
+with no default, no `None` accepted and nothing in the package that supplies
+one. A read-only or embedded consumer is unable to reap by the shape of what it
+was handed. `reclaim` probes first, refuses on `unknown` without signalling or
+writing anything, and on `alive` takes the record *before* it calls the
+authority — taking it is how the caller establishes it owns what it is about to
+signal.
+
+`identity` mints and reads the token and is the only module here permitted to
+spawn; on Linux the token carries `/proc/sys/kernel/random/boot_id` and raw
+start ticks compared as integers, and on a host with no `/proc` it reads
+`ps -p <pid> -o lstart=` through an injected runner with `LC_ALL=C` and `TZ=UTC`
+pinned and nothing inherited. Which probe a host uses is a constructor argument,
+never a branch on the platform: CI runs one of them and a development machine
+the other, so an inline branch would leave one untested everywhere. `local` is
+the one shipped backend and the only module permitted to import `signal`.
+
+`reclaim` is the only operation. There is deliberately **no restart or re-run
+path** in the package, so there is no second operation left ungated; that is
+asserted structurally rather than assumed. A later one needs an acceptance
+criterion of its own first.
+
+## Where a turn runs: the execution backend
+
+`lore_eden.execution` owns the half of running an agent that is not about
+agents at all: a turn as a **value**, a deadline loop that drives a handle, and
+a durable record that the turn is in flight. `lore_eden.agents` sits on top of
+it and never learns which backend it got.
+
+```python
+from lore_eden.agents.bridge import PermissionBridge
+from lore_eden.execution.claim_stores import FileTurnClaimStore
+from lore_eden.execution.container import ContainerBackend
+from lore_eden.execution.records import TurnPayload
+
+claims = FileTurnClaimStore(state_dir / "turns")
+backend = ContainerBackend(claims=claims, image="ghcr.io/example/agent:1")
+
+# The system prompt's *text* crosses, and the backend says where it landed.
+staged = backend.stage(TurnPayload(files={"system-prompt": instructions}))
+
+outcome = PermissionBridge(
+    argv=invocation.argv,        # built against `staged.paths`
+    backend=backend,
+    staged=staged,
+    policy=host_policy,
+    idle_timeout=300.0,
+).run()
+```
+
+Seven modules, and which one to read for what:
+
+- `records` — every value a turn is made of, and every enum the package has.
+- `protocols` — the two seams: `TurnHandle` (one running turn) and
+  `ExecutionBackend` (one kind of execution).
+- `supervisor` — the deadline loop, above the backend.
+- `local` — a turn as a child of this process. The one module that may spawn.
+- `container` — a turn in a container, over an injected `docker` runner. No
+  daemon library is a dependency.
+- `claims` and `claim_stores` — the durable intent that a turn is in flight.
+
+### A turn is a value, not a call
+
+`TurnSpec` is frozen and JSON-shaped: no `Path`, no open file, no handle on
+anything. That is what lets a backend on another host be handed one. `cwd` is a
+string the **backend** interprets, never a path the caller dereferences — and a
+`Path` added "just for `cwd`" would leave every behavioural test green and the
+value uncrossable, which is why it is asserted structurally.
+
+The same rule is why a system prompt travels as text. `claude` wants
+`--append-system-prompt-file`, and a host path in that flag is a shared
+filesystem assumed silently. So the prompt's contents go into a `TurnPayload`,
+the backend stages them, and the flag is emitted against the staged path.
+Asking for one that was never staged raises rather than building a command that
+fails obscurely inside the container.
+
+### The claim is written before the turn starts
+
+`backend.start()` records the claim **before the turn starts**, and teardown
+only ever clears it. That ordering is the whole mechanism: a claim written
+afterwards is absent for exactly the window recovery exists to cover, so a
+container evicted between the spawn and the write leaves nothing behind at all.
+
+Because the claim precedes the start and teardown only clears it, an evicted
+container, a dead host and a `SIGKILL`ed process leave the **same** recoverable
+signature — one claim, no terminal. That is what makes a single recovery pass
+possible rather than one per failure mode.
+
+Nothing here depends on a shutdown hook or a `finally` clause running. No
+module in the package imports `atexit` or `signal`, and no claim is cleared
+from a `finally`: a `finally` runs on an exception and *not* on a `SIGKILL`, so
+clearing there gives up precisely the claims that did not need giving up and
+keeps the ones recovery is for.
+
+### Durability covers process death, not power loss
+
+`FileTurnClaimStore` writes every record whole through `os.replace`, a POSIX
+rename. That survives **process death** in all its forms — a `SIGKILL`, an OOM
+kill, a container eviction, a reboot — and a reader never sees half a record.
+
+It does **not** survive **power loss**, and that is a deliberate limit rather
+than an oversight: surviving it needs a flush of the record *and* of the
+directory holding it, neither of which is here. The store's own docstring says
+so in those words, and a later change that wants it edits that docstring in the
+same commit.
+
+### Recovery is at-least-once, so a turn's side effects must be idempotent
+
+`recovering_turn_runner(...).recover()` is **at-least-once**. The same orphan
+can be recovered twice — by two hosts, or by one host whose sweep died after
+acting and before recording — so a turn's external side effects must be
+**idempotent**. Nothing in this package can make them so; it can only promise
+not to pretend otherwise.
+
+Three rules keep that from becoming a licence to guess:
+
+- **Exactly one sweeper, admitted by the store.** Not a lock on the machine:
+  `flock` is local to a kernel under options nothing can state from here, and
+  two hosts sharing a store is the case a sweep exists for. A sweeper the store
+  refuses returns without sweeping and without raising — being refused is the
+  normal path for every host but one.
+- **`UNKNOWN` refuses.** A probe that cannot prove the previous owner dead
+  writes nothing and ends nothing. For a container that means an unclassifiable
+  `docker inspect` failure is `UNKNOWN`, never rounded to dead: an unreachable
+  daemon read as "no such container" is every in-flight turn on the host
+  declared dead at once.
+- **Resumes are bounded.** The attempt counter is spent *before* the resume and
+  reset only by a terminal, so a backend that can be evicted repeatedly cannot
+  crash-loop the scheduler. `MAX_RESUME_ATTEMPTS` is the cap, and going over it
+  writes a terminal naming the exhaustion rather than quietly stopping.
+
+The capability to sweep is the **type of the handle**. `turn_runner(...)` has
+no `recover` attribute at all, and `recovering_turn_runner(...)` cannot be
+built without a `SweepAuthority` somebody handed in — nothing in the package
+hands one out. An embedded consumer is therefore unable to sweep by the shape
+of what it was given, with no flag to set wrong.
+
+### What the container backend knows that you would otherwise measure
+
+Each of these is a defect the obvious implementation ships, and each was
+measured against a real daemon rather than reasoned about:
+
+- **`docker run`'s exit code cannot carry the turn's result.** 125, 126 and 127
+  are CLI-reserved and an unreachable daemon exits **1**. The result comes from
+  `docker inspect --format` against the container **id**.
+- **A container name is reusable the moment the container is removed.** So the
+  identity token is `.Id` **plus** `.State.StartedAt`, and nothing is ever
+  addressed by name. The start time is what distinguishes a restarted container
+  from the one the claim names.
+- **`--rm` defeats the inspect**, because the container is gone the instant it
+  exits — so every turn would read as lost. The removal is explicit instead,
+  ordered after the inspect.
+- **`docker cp` creates no intermediate directories.** A payload staged into a
+  chosen `/work/` works on an image that happens to have it and fails on every
+  other, so the target is `/tmp` as one flat component.
+- **An unrecognised outcome is lost, a zero included.** `docker info` exits
+  **zero** with an unreachable daemon, so a rc of 0 is not evidence a turn ran.
+
+The CLI is reached only through two constructor seams — `invoke` for the
+one-shot calls and `spawn` for the attached run — both defaulting to
+module-level functions, so a test that passes a fake has genuinely replaced the
+daemon. No Docker library is a dependency.
+
+## Metering one machine's capacity
+
+One Docker daemon, several agents, nothing at the daemon enforcing sharing: the
+machine gets over-subscribed and every suite on it slows down together.
+`lore_eden.capacity` is the ledger that stops it — ceiling discovery, leases
+held and waiting, admission under a policy the pool declares for itself,
+reclamation of leases whose holder died. One `status()` call answers both *may
+I go?* and *when will I go?*.
+
+```python
+from lore_eden.capacity import (
+    CapacityBoard,
+    CapacitySettings,
+    Claim,
+    DomainSpec,
+    FifoQueue,
+    InMemoryCapacityStore,
+    UnusableLedgerPolicy,
+)
+
+board = CapacityBoard(
+    InMemoryCapacityStore(),
+    settings=CapacitySettings(
+        ceiling_cpus=4.0,
+        ceiling_memory_mb=8192,
+        max_leases=2,
+        # Each pool registered with the policy that governs it. A pool named by
+        # no domain falls under the host's own line, which is this one.
+        domains=(DomainSpec("host", FifoQueue(counter_pool_id="host")),),
+    ),
+)
+board.refresh_ceiling("host")
+
+answer = board.reserve(
+    Claim(
+        holder_label="my e2e suite",
+        cpus=2.0,
+        memory_mb=4096,
+        on_unusable_ledger=UnusableLedgerPolicy.REFUSE,
+    )
+)
+assert answer.may_start
+```
+
+Importing the package pulls in no database driver at all — no SQLModel, no
+SQLAlchemy, no psycopg, no Django. The storage is a protocol with three
+implementations here (a dict, a directory, SQL) and room for a host's own, which
+is what lets a Django host and a SQLModel host hold leases on one board.
+`SqlCapacityStore` lives in `lore_eden.store.sql` and is reached by that path,
+because re-exporting it from the `lore_eden.store` barrel *is* the import the
+barrel promises not to do.
+
+The walkthrough, in the order it reads: `records` (the values and every enum),
+`clock` (one clock, with a backwards step clamped to no time elapsed),
+`protocols` (the storage seam), `claims` (what a caller asks for), `outcomes`
+(what it gets back), `ceiling` (the limit and where it came from),
+`docker_source` (the one module that spawns a process), `policies` (how a
+registered domain grants), `line` (the read-side line: grouping, ranking and
+the wait estimate, as pure functions that write nothing), `settings`, `board`
+(the engine), `memory_store`, and `file_store`.
+
+### A domain declares how it grants
+
+Admission used to be a property of the board: one line, one rule, and no place a
+pool could say how it hands capacity out. Now a pool is registered — a
+`DomainSpec` binding it to a **grant policy** — and the board dispatches on that.
+Three ship:
+
+| Policy | What it does | Order | Queues? |
+|---|---|---|---|
+| `FifoQueue(counter_pool_id)` | the full request or a place in line, served head first | `FIFO` | yes |
+| `HardCount(slots)` | a fixed number of indivisible slots; over the count is refused at once | `NONE` | never |
+| `EvenShare(participants)` | a divisible pool split evenly at launch, given back on settle or release | `RACE` | yes |
+
+`FifoQueue` is the behaviour this board always had, named for what it already
+was. `host` and `docker` share one instance, so there is still exactly one line
+and exactly the position numbers it produced before the seam existed.
+
+`EvenShare` divides at launch rather than first-come: `share = min(requested,
+floor_to_resolution(cap / participants))`, granted when the share clears
+`max(minimum, resolution)` and refused with its books otherwise. There is no
+`max(minimum, …)` term inside the share — with one, eight claimants whose floor
+is 2.0 are each admitted at 2.0 against a ceiling of 8.0, and admission falls
+back to arrival order. Without it the shares of `participants` claimants can
+never sum above the cap. A claimant wanting less than its share leaves the
+remainder unused; reclaiming that is progressive filling, which this policy
+deliberately does not attempt.
+
+A position is reported only where the order is real. `Reservation.order` carries
+the domain's guarantee and `position` is non-zero only under `FIFO`; under
+`RACE` and `NONE` it is zero and `order_reason` says why. That is a fact about
+the domain rather than about the outcome — a *granted* reservation from a `RACE`
+domain reports zero too, because the number would be a place in a line that
+decides nothing. The stored `LeaseRecord.position` is untouched: it still backs
+the FIFO line.
+
+One claim may not straddle two policies. An even-share pool and a FIFO pool in
+one atomic booking have no single admission answer, and the store seam's
+one-guarded-statement-per-pool rule gives no way to unwind half of it, so it
+raises `MixedPolicyClaim`. Compared by value, not by class: two cohorts of
+different sizes divide the same claim two different ways.
+
+### A wait carries an argument, not a forecast
+
+A queued claim used to come back with a polling hint and a `None` estimate,
+neither of which is a claim that progress is possible. A board with four cpus of
+measured external load and **no leases at all** would hand back `QUEUED
+position=1` — a wait nothing could ever end.
+
+So before any `QUEUED` answer is returned the board builds a `WaitWarrant`: a
+non-empty set of leases, every one of them occupying at that moment, whose
+release would let the claim through. A waiting lease holds no capacity, so it
+can never appear in one; measured external load can never appear in one either,
+because no lease holds it and no release frees it. With no warrant the claim is
+resolved **now** — granted if it fits, refused with its books if it does not.
+`drain()` re-validates the head's warrant and resolves a head whose warrant has
+died, rather than letting it block the line; that re-validation has to live
+there and not only on the reserve path, because on a quiet machine nothing new
+arrives to notice.
+
+It is a snapshot, not a lock. The warrant argues that progress is possible; it
+does not reserve the leases it names, and it is re-derived on every pass. And it
+is not backfill: a head holding a **live** warrant still blocks, which is the
+feature this package deliberately does not have.
+
+### One call also answers "when will I go"
+
+`status()` carries the queue view beside the records: `BoardStatus.queues`, one
+`QueueStatus` per **counter pool** that has somebody waiting. Not per pool — a
+claim naming `host` and `docker` takes one place from one counter, and two
+domains may share a counter or keep their own. Grouping has to happen before
+ranking, because `store.take_position` is per counter: two counters contribute
+two independent monotonic sequences, and sorting every waiting record into one
+tuple weaves two lines together.
+
+Every number is a count, never a pre-divided one. `PoolStatus.slots_in_use`
+sits beside `ceiling_leases` as two integers and `QueueStatus.depth` is a
+third, because a consumer handed `0.5` cannot recover "two of four", cannot
+render either number, and cannot tell a half-full board of four from a
+half-full board of forty. `slots_in_use` is summed over the lease records
+rather than read off the cached `held_count`: a cache that has leaked must not
+be what a caller is told is in use.
+
+`QueuePlace.place` is a **1-based rank within its own queue**, not the stored
+`LeaseRecord.position`, which comes off a counter that never resets — a line of
+three can be stored at 5, 7 and 9 and still read as 1, 2 and 3. A place is
+stable across repeated reads because `status()` writes nothing at all; a
+derivation reaching for `take_position` to learn where a line starts would move
+the counter on every poll.
+
+Two estimates, named apart, both a `WaitEstimate`: `QueueStatus.clear` (the
+whole line has drained) and `QueuePlace.wait` (this claim starts). They are
+related by a checkable identity rather than a comment — **the line clears when
+its last waiter starts** — so `clear.seconds` is the maximum of the per-claim
+waits and `clear.basis` the weakest among them. `BoardStatus.clear` is the
+latest of the lines, never the nearest: a board reporting the nearest tells a
+caller the machine is free while one of its lines is still being served.
+
+The projection walks the line the way `drain()` does rather than dividing
+`depth × mean_hold / slots`, because a charge carries cpus *and* memory *and* a
+slot — so three small releases can unblock a small waiter while never
+unblocking a large one. A holder with no prediction makes every waiter behind
+it unknown rather than being skipped, and a line holding one member it cannot
+predict reports no clear time at all: the maximum over the numbers that happen
+to be there is the moment its *second to last* member starts.
+
+### A number says what it is worth
+
+`WaitEstimate` is `seconds: float | None` beside `basis: WaitBasis`, and the
+basis is the point. A forecast from measured holds and an upper bound read off
+a TTL are different claims; an absence for want of history is not an idle line.
+
+| `WaitBasis` | `seconds` | Means |
+|---|---|---|
+| `OBSERVED_LEASE_DURATIONS` | a number | every holder in the chain was predicted from clean-release history |
+| `TTL_BOUND` | a number | at least one holder had no history and was predicted from `expires_at` — a bound, not a forecast |
+| `NO_HISTORY` | `None` | no history and no TTL to bound with |
+| `EMPTY_LINE` | `0.0` | nothing is waiting, so no history is needed to answer |
+| `RACE_ORDER` | `None` | the counter's policy does not promise `FIFO`; there is no line to walk |
+
+Absent is `None` and is never spelled `0.0`: zero is reserved to the empty
+line, so a caller polling an unpredictable board is not told its turn has come.
+`TTL_BOUND` degrades **stickily** — one TTL-predicted holder anywhere in a
+chain makes the whole chain a bound, because reporting it
+`OBSERVED_LEASE_DURATIONS` would present a ceiling as a forecast.
+
+Only clean releases feed the history: `end_reason` in `{RELEASED,
+RUN_COMPLETED}`. `TTL_EXPIRED` and `ABANDONED` record the moment a reaper
+*noticed*, and `PID_GONE` and `FORCE_RELEASED` are a third party noticing by
+the same argument; folded in they teach the estimator that every claim lasts
+exactly one TTL — a bias measured in production in the source project, and one
+the no-history case still passes over. The history is keyed by footprint, takes
+the mean rather than the median (a wait is a sum of holds, and medians summed
+down a line of eight fall short eight times), and is read off the single lease
+scan `status()` already takes, so the whole queue view costs no extra store
+call.
+
+An unreachable board reports `queues == ()` with `clear.seconds is None`. An
+idle board reports `queues == ()` with `0.0` and `EMPTY_LINE`. Both are empty;
+only one of them is a fact about the machine.
+
+### The ceiling says per dimension where its number came from
+
+`Ceiling.source` is one field describing three numbers with two provenances:
+`derived_ceiling` reads `cpus` and `memory_mb` off the probe while `leases`
+always comes from `CapacitySettings.max_leases`. So a probed one-cpu machine
+and a board capped at one slot by configuration were indistinguishable.
+`Ceiling.origin_of(resource)` and `PoolStatus.origin_of(resource)` answer per
+dimension, and `CeilingOrigin` carries the dichotomy as a **pair** —
+`discovered` for `PROBE`/`STALE_PROBE`, `operator_set` for `CONFIG_OVERRIDE`,
+and both `False` on `UNKNOWN`, which one boolean cannot express.
+
+| Rung | `CPUS` | `MEMORY_MB` | `SLOTS` |
+|---|---|---|---|
+| `CONFIG_OVERRIDE` | `CONFIG_OVERRIDE` | `CONFIG_OVERRIDE` | `CONFIG_OVERRIDE` |
+| `PROBE` | `PROBE` | `PROBE` | **`CONFIG_OVERRIDE`** |
+| `STALE_PROBE` | `STALE_PROBE` | `STALE_PROBE` | `STALE_PROBE` |
+| `UNKNOWN` | `UNKNOWN` | `UNKNOWN` | `UNKNOWN` |
+
+On `STALE_PROBE` the slot count stays `STALE_PROBE`: every number there is read
+back from `previous`, so claiming `CONFIG_OVERRIDE` would assert the *current*
+settings where the figure is an earlier settings read. On `UNKNOWN` everything
+stays `UNKNOWN`, because `leases=0` there is a fail-closed sentinel and saying
+an operator chose zero slots would be a lie — and would contradict
+`Ceiling.known`, already `False`. No fourth `CeilingOrigin` member, so no
+store-format change across the three stores.
+
+### A refusal balances against the books
+
+Every refusal for want of room carries a `CapacityAudit`: the cap, and one
+`HolderShare` per lease charging that pool, one for the measured external load,
+and exactly one for the refused claim's own ask. The shares sum to the stated
+total, which exceeds the cap — so the reader can check the arithmetic rather
+than take the refusal's word for it. `Settlement` tells the four kinds of share
+apart: `REQUESTED`, `RESERVED` (booked, not yet settled), `SETTLED` (a reported
+figure, `0.0` included) and `EXTERNAL` (load no lease accounts for, without
+which the sum cannot close on the board with no holders).
+
+The audit is a value **re-derived from the records**, with a `render()` that
+formats it. A frozen message cannot report a holder's settled figure once it
+becomes known, and that is the whole reason settling exists: `board.settle(lease,
+cpus=…, memory_mb=…)` records what a holder actually spent and hands the unspent
+difference back while the lease stays held. `0.0` is a legitimate figure — the
+holder cut before it spent anything — and is stored as `0.0` rather than left as
+"not settled", which is a different fact about the machine. That is why
+`settled_*` and `granted_*` are nullable, and why settling is written through
+`put_lease` rather than a `StatusChange`, whose `None`-means-leave-alone filter
+can never write a NULL.
+
+### Every threshold says where its number came from
+
+Each numeric field of `CapacitySettings`, each knob on a grant policy, and each
+module-level constant in the package carries a `Calibration` at its declaration:
+a `LimitKind` (is this a RAM guard or a vendor cap?), how the number was arrived
+at, what was sampled, and what goes wrong without it.
+`test_capacity_calibration.py` derives that rule over the package rather than
+listing the thresholds, so one added later fails until somebody explains it.
+
+Most of these numbers were ported from loregarden and never measured, and the
+calibrations say exactly that. An invented figure would be worse than an
+admitted absence — the next reader would tune against it.
+
+### The seam is the hard part, not the arithmetic
+
+Correctness here does not come from the logic; it comes from one statement. No
+SQLite statement both sums a ledger and inserts conditionally on that sum, so
+`SELECT SUM` then `INSERT` double-books with two processes on one file —
+measured in this repository at **70 of 80** increments lost, with no exception
+and no retry, while the same work as a single guarded `UPDATE` got 80 of 80.
+
+So the protocol publishes the conditional update itself. There is no
+`load_pool`/`save_pool` pair and no `atomic()`: **no store method returns a
+value the caller writes back.** `claim_capacity` books every pool of a claim or
+none of them in one statement, and its `False` means either "lost the race" or
+"does not fit" — the board tells those apart by re-reading the numbers, never by
+inspecting the revision counter, which moves for reasons that have nothing to do
+with this claim.
+
+### Pool totals are a cache; the lease records are the truth
+
+Which is what makes a crash inside a multi-pool claim survivable. It can leave
+the totals over-counting — capacity leaked, conservative — and never
+under-counting, and `recompute_pool_totals` repairs them from the sum over the
+records. `status()` reports the discrepancy, so a leak is visible rather than
+mysterious.
+
+### Three outcomes, not two
+
+A board that cannot be read is neither a grant nor a denial, and the caller's
+response to it is a property of the claim rather than a default:
+`on_unusable_ledger` has no default, so a `Claim` that does not say raises.
+`PROCEED_UNMETERED` gets `UNMETERED` — may start, and told it is not metered —
+and `REFUSE` gets `LEDGER_UNREACHABLE`, whose message names the ledger and never
+the machine's size. "The board is down" reported as "the machine is full" sends
+the reader to buy hardware for a missing mount.
+
+The same rule holds when nobody asked for capacity at all. `status()` does not
+raise — an operator wants an answer, not a traceback — so instead it labels the
+one it gives: `unusable`, `ledger_name` and `ledger_error`, matching the release,
+renew and reclaim results. Without that, a board that could not be read returns
+the four empty collections a healthy idle machine returns, and "I could not
+look" is indistinguishable from "nothing is running". The flag is derived per
+call rather than latched, so a volume that comes back reads healthy again at
+once.
+
+A bad record and a board that is gone stay different answers. A record that will
+not parse, or that cannot be read, comes back in `unreadable` with `unusable`
+False: the directory was listed, so it is a repairable fact about a board that
+answered. A directory that cannot be *listed* is the board being gone, and the
+store raises rather than reporting an empty scan — which is why `file_store`
+lists through `os.scandir` and not `Path.glob`, since pathlib catches
+`PermissionError` inside its own walk and yields nothing.
+
+### What a SQLite host owes it, and what it does not
+
+`configure_sqlite_for_capacity(engine)` is **liveness, not correctness**. The
+ledger is correct without it, which is why the conformance suite runs its
+contention cases against a bare `create_engine(url)`. What it buys is that
+pysqlite's deferred transaction stops surfacing as `database is locked` under
+contention — and what it costs is transaction control for every connection that
+engine makes, the ledger's and the host's alike.
+
 ## A worked example
 
 [`examples/draft_and_critique.py`](examples/draft_and_critique.py) is a complete
@@ -743,6 +1388,130 @@ exception. A test asserts the two paths stay within 3× of each other.
 `TokenKind` is an enum rather than two string constants, because `kind` and
 `expect` are the parameters that decide whether a refresh token may act as an
 access token, and a typo there is a hole a type checker would have caught.
+
+### Authority-classified capability scope
+
+A capability token's scope is a flat set of action names, and membership answers
+*may this holder do the thing called X*. It cannot answer *who is allowed to be
+the one writing X, and in which direction* — so that lives in a layer beside the
+token rather than inside it:
+
+```python
+from lore_eden.security.authority import (
+    Authority, AuthorityPolicy, CapabilityRule, Restriction, Surface,
+)
+from lore_eden.security.guarded_settings import GuardedSettings
+
+policy = AuthorityPolicy((
+    CapabilityRule("allow_private", authority=Authority.ENVIRONMENT_ONLY,
+                   env_var="MYAPP_ALLOW_PRIVATE"),
+    CapabilityRule("telemetry_level", authority=Authority.OPERATOR_ONLY),
+    CapabilityRule("request_timeout_s", authority=Authority.PARAMETER,
+                   restriction=Restriction.LOWER_IS_TIGHTER),
+    CapabilityRule("plain_host_pace_ms", authority=Authority.PARAMETER,
+                   restriction=Restriction.HIGHER_IS_TIGHTER),
+))
+settings = GuardedSettings(Path("settings.json"), policy, os.environ)
+```
+
+**These names are imported from their own modules, not from the
+`lore_eden.security` barrel.** The barrel is four lines under its gate cap and a
+test pins its contents, so nothing new is re-exported there.
+
+The classification is the host's, not this library's. lore-eden ships no
+catalogue of its own settings: deciding that your concurrency cap is
+operator-only is a security policy, and a library that shipped one would be
+making it for you. A host that declares nothing has classified nothing, so every
+name is unclassified and every write is refused — an empty policy permits no
+writes rather than all of them.
+
+Three things it buys that a scope check cannot:
+
+- **Direction is declared, never read from a name.** A timeout tightens
+  downward; a rate brake tightens *upward*. A build that hard-codes
+  `proposed < current` as tightening is right for the first and lets a token
+  release the second, which is the same word "limit" going two ways.
+- **A refusal leaves nothing behind.** `apply` decides every change before it
+  writes anything, so a refused call with one permitted change in it writes
+  none of them, and a refused first write leaves no file at all. The bytes are
+  `json.dumps(..., sort_keys=True, indent=2, ensure_ascii=False)`, so two runs
+  of the same write are byte-identical.
+- **A value under a withdrawn classification is neither honoured nor dropped.**
+  `settings.report(via=...)` prints one line per ignored value with the exact
+  `python -m lore_eden.security --store <store path> config unset <name>` that
+  clears it — the global `--store` ahead of the `config` group, because that is
+  the only ordering argparse accepts and so the only form that runs when an
+  operator pastes the line. A grant withdrawn from inside a *signed* token's
+  scope carries no command at all: no `config unset` reaches one, so its line
+  says the token must be re-minted without the action. Every permitted `set`
+  carries those lines too — on the CLI's stderr, and inside the MCP result's
+  content. Removal itself stays permitted from every surface, because it only
+  narrows authority.
+
+`register_guarded_settings_tools(registry, settings=settings)` mounts the same
+policy as four MCP tools, where a refusal raises and reaches the client as
+`isError: true` — MCP's channel for a tool execution error, inside a JSON-RPC
+success. `python -m lore_eden.security --store <store path> config report` is
+the operator's side of it. Both render refusals through one function,
+`render_refusal`, so the two
+surfaces cannot drift.
+
+The CLI needs the `[security]` extras to start, for a reason unrelated to what
+it does: importing anything under `lore_eden.security` pulls `bcrypt`, `jwt` and
+`cryptography` through the package's `__init__`. `from
+lore_eden.security.capabilities import ...` has cost the same since it landed.
+
+### A secret escrow beside the capability token
+
+A capability token says *what may be done*. Some work also needs a secret the
+executor must **use** and the agent must never **read** — a registry password, a
+deploy key. Scoping the token cannot help: the secret is not the token. So there
+are two channels, and they never meet in one object.
+
+```python
+from lore_eden.security.escrow import (
+    EscrowPolicy, InMemoryEscrowStore, deposit_secret, redeem_secret, sweep_escrow,
+)
+
+escrow = EscrowPolicy(store=InMemoryEscrowStore(), keyring=keyring, audit_sink=sink)
+
+# The control plane, which holds the broad secret.
+receipt = deposit_secret(secret=registry_password, work_unit="b-91",
+                         issuer=issuer, required_action="registry:push", policy=escrow)
+
+# The executor, which holds the capability and the receipt's deposit_id.
+verified = verify_capability(token, expect_work_unit="b-91",
+                             expect_scope="registry:push", expect_issuer=issuer, policy=policy)
+redemption = redeem_secret(verified, receipt.deposit_id, policy=escrow)
+password = redemption.secret.reveal()
+```
+
+The receipt carries a deposit id, the binding, the expiry and a byte length —
+never the value. The secret exists in exactly one object, a `HeldSecret`, whose
+`repr` and `str` redact and which refuses to be pickled or deep-copied;
+`.reveal()` is the one way out, named so `grep -rn "\.reveal()"` enumerates every
+use.
+
+- **`rotate_work_unit` drops every deposit for the work unit.** A deposit is
+  keyed on the same `(issuer, work_unit, epoch)` triple the signing key is
+  derived from, so bulk revocation of deposits comes for free, with no second
+  redeem key to compare in constant time and get wrong.
+- **Exactly once is the `EscrowStore` contract's property.** `take` is handed a
+  `decide` callback and evaluates it inside one exclusive hold — read, decide,
+  delete, return — so a refusal cannot consume somebody else's deposit and a
+  second redemption is a not-found. A store whose `take` is not atomic breaks
+  that in a way this library cannot see, which `ESCROW_NON_SCOPE` says in
+  writing.
+- **Three causes, one answer.** Never-existed, already-redeemed and expired all
+  return `NOT_FOUND` with nothing to tell them apart; the cause goes to the
+  host's audit sink, which the host has and the holder does not.
+- **Nothing owns a clock.** `now` is a defaulted keyword parameter on every
+  entry point, and expiry acts by `sweep_escrow` plus the two paths that touch a
+  record — no timer, no alarm, no background thread.
+
+**These names are imported from their own module, not from the
+`lore_eden.security` barrel.** The barrel is four lines under its gate cap and a
+test pins its contents, so nothing new is re-exported there.
 
 ## Shelling out to git
 

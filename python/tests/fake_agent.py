@@ -12,15 +12,25 @@ Driven by argv so one script covers every scenario:
     fake_agent.py ask-many <n>    ask n times
     fake_agent.py quiet <secs>    say nothing for n seconds (idle timeout)
     fake_agent.py chatty <secs>   emit constantly for n seconds (hard cap)
+    fake_agent.py stubborn <secs> say nothing AND ignore SIGTERM (teardown insists)
     fake_agent.py fail            emit a failed result event
     fake_agent.py ok              emit a successful result event
     fake_agent.py crash           exit non-zero without a result event
     fake_agent.py expired         exit 0 with no stream at all (expired session)
+    fake_agent.py env-echo NAME.. report which of NAME.. it actually inherited
+
+The `env-echo` mode is how a launch-policy test observes a strip at the process
+boundary rather than at a dataclass. It prints only the variables it was asked
+about, and only the ones it has: a variable the sanitizer removed therefore
+cannot reach stdout at all, which is what keeps the names-never-values
+assertion on `ProcessResult` honest (the result's repr includes stdout).
 """
 
 from __future__ import annotations
 
 import json
+import os
+import signal
 import sys
 import time
 
@@ -96,6 +106,26 @@ def main() -> int:
             # fix: the one observed failure was never reproduced — see the note
             # in test_agent_bridge.TestTimeouts.
             time.sleep(0.02)
+        emit({"type": "result", "subtype": "success", "is_error": False})
+        return 0
+
+    if mode == "stubborn":
+        # `quiet` dies on a SIGTERM, so a supervisor that only ever *asks* passes
+        # every teardown assertion written against it. This mode refuses the ask —
+        # the way a CLI agent with children of its own does — so "teardown asks
+        # then insists" (AC19) becomes falsifiable: nothing short of a SIGKILL
+        # ends it.
+        for ignorable in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+            signal.signal(ignorable, signal.SIG_IGN)
+        deadline = time.monotonic() + float(sys.argv[2])
+        while time.monotonic() < deadline:
+            time.sleep(0.05)
+        emit({"type": "result", "subtype": "success", "is_error": False})
+        return 0
+
+    if mode == "env-echo":
+        requested = sys.argv[2:]
+        emit({"type": "env", "env": {n: os.environ[n] for n in requested if n in os.environ}})
         emit({"type": "result", "subtype": "success", "is_error": False})
         return 0
 

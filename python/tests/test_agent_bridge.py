@@ -14,10 +14,10 @@ from pathlib import Path
 from lore_eden.agents import (
     PermissionBridge,
     PermissionDecision,
-    TimeoutKind,
     allow_all,
     deny_all,
 )
+from lore_eden.execution import TimeoutKind
 
 FAKE_AGENT = Path(__file__).resolve().parent / "fake_agent.py"
 
@@ -201,10 +201,10 @@ class TestTimeouts:
         """
         from unittest import mock
 
-        from lore_eden.agents.process import ProcessResult
+        from lore_eden.execution.records import TurnResult
 
-        with mock.patch("lore_eden.agents.bridge.ProcessSupervisor") as supervisor:
-            supervisor.return_value.run.return_value = ProcessResult(returncode=0, stdout="", stderr="")
+        with mock.patch("lore_eden.agents.bridge.TurnSupervisor") as supervisor:
+            supervisor.return_value.run.return_value = TurnResult(returncode=0, stdout="", stderr="")
             bridge("ok", idle_timeout=2.0, hard_cap_multiplier=1.5).run()
 
         assert supervisor.call_args.kwargs["idle_timeout"] == 2.0
@@ -214,10 +214,10 @@ class TestTimeouts:
         """The control: a host that says nothing must get what it got before."""
         from unittest import mock
 
-        from lore_eden.agents.process import DEFAULT_HARD_CAP_MULTIPLIER, ProcessResult
+        from lore_eden.execution.records import DEFAULT_HARD_CAP_MULTIPLIER, TurnResult
 
-        with mock.patch("lore_eden.agents.bridge.ProcessSupervisor") as supervisor:
-            supervisor.return_value.run.return_value = ProcessResult(returncode=0, stdout="", stderr="")
+        with mock.patch("lore_eden.agents.bridge.TurnSupervisor") as supervisor:
+            supervisor.return_value.run.return_value = TurnResult(returncode=0, stdout="", stderr="")
             bridge("ok").run()
 
         assert supervisor.call_args.kwargs["hard_cap_multiplier"] == DEFAULT_HARD_CAP_MULTIPLIER

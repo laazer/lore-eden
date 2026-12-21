@@ -1,0 +1,129 @@
+/*
+ * Meter and progress bar.
+ *
+ * The capacity meter's rules are loregarden's `CapacityMeter.css`, moved onto
+ * this kit's tokens (its --txm/--tx/--txl/--bg3/--ac/--amb/--red map to
+ * --dim/--text/--faint/--surface-2/--accent/--warn/--crit). The progress bar
+ * shares the head, track and fill, and adds tones and an indeterminate band.
+ */
+
+.le-meter,
+.le-progress {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}
+
+.le-meter__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.le-meter__label {
+  font-size: var(--fs-micro);
+  color: var(--dim);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.le-meter__value {
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  color: var(--text);
+  text-align: end;
+}
+
+/* Tone is carried by the text as well as the bar, so the state survives a
+   viewer who cannot separate the fill colours. */
+.le-meter__value--tight { color: var(--warn); }
+.le-meter__value--full { color: var(--crit); }
+
+.le-meter__value--unknown {
+  color: var(--faint);
+  font-style: italic;
+}
+
+.le-meter__track {
+  position: relative;
+  height: 6px;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+
+/* An unmeasured ceiling gets a hatched track rather than an empty one: empty
+   reads as "all free", which is the opposite of what it means. */
+.le-meter__track--unknown {
+  background: repeating-linear-gradient(135deg, var(--surface-2) 0 4px, var(--bg-2) 4px 8px);
+}
+
+.le-meter__fill {
+  position: absolute;
+  inset: 0;
+  display: block;
+  height: 100%;
+  width: 100%;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  transform-origin: left center;
+  transition: transform var(--t-slow) var(--ease-out);
+}
+
+.le-meter__track--tight .le-meter__fill { background: var(--warn); }
+.le-meter__track--full .le-meter__fill { background: var(--crit); }
+
+.le-meter__track .le-meter__fill--external,
+.le-meter__swatch {
+  background: repeating-linear-gradient(135deg, var(--faint) 0 3px, var(--surface-2) 3px 6px);
+}
+
+.le-meter__note {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-family: var(--font-mono);
+  font-size: var(--fs-micro);
+  color: var(--faint);
+}
+
+.le-meter__swatch {
+  flex: none;
+  width: 14px;
+  height: 6px;
+  border-radius: var(--r-pill);
+}
+
+.le-progress--ok .le-progress__fill { background: var(--ok); }
+.le-progress--warn .le-progress__fill { background: var(--warn); }
+.le-progress--crit .le-progress__fill { background: var(--crit); }
+
+/* A band that crosses the track: moved by transform, never by left/width. */
+.le-progress__band {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 35%;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  animation: le-progress-sweep 1.4s var(--ease-out) infinite;
+}
+
+@keyframes le-progress-sweep {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(290%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .le-meter__fill {
+    transition: none;
+  }
+
+  /* Still says "working", without the motion: a static band at the start. */
+  .le-progress__band {
+    animation: none;
+    opacity: 0.6;
+  }
+}

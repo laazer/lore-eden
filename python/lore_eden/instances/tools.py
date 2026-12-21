@@ -75,7 +75,13 @@ def _summary(view: InstanceView) -> dict[str, Any]:
         "role": view.role.value,
         "state": view.state.value,
         "url": view.url,
-        "managed": view.managed,
+        # Who wrote the record, and separately what this caller may do with
+        # it. The two were one `managed: bool`, which was a permission in a
+        # field; an agent that read it to decide what it may do would make the
+        # same mistake the browser row did.
+        "registration": view.registration.value,
+        "actions": [action.value for action in view.actions],
+        "liveness_detail": view.liveness_detail,
         "target_instance_id": view.target_instance_id,
         "labels": view.labels,
         "last_error": view.last_error,
@@ -107,12 +113,26 @@ def _clamp(value: Any, default: int, high: int) -> int:
 
 
 def _next_step(view: InstanceView) -> str:
+    """What to do about this instance, in one sentence.
+
+    An if-chain ending in a bare ``return`` that serves ``starting``. Every
+    state that has its own advice has its own branch **above** that line: a
+    branch appended after it would be dead code no test could tell apart from
+    a missing one, and the state that fell through would be told to keep
+    polling for a transition that is never coming.
+    """
     if view.state == InstanceState.READY:
         return f"Ready at {view.url}. Stop it with stop_instance when you are done."
     if view.state == InstanceState.EXITED:
         return "It exited. Read its log with instance_status, then restart_instance to retry it or stop_instance to dismiss it."
     if view.state == InstanceState.STALLED:
         return "It is running but never answered its readiness check. Read its log with instance_status."
+    if view.state == InstanceState.UNKNOWN:
+        return (
+            "Cannot prove the process this record names is still the same one; nothing was "
+            "signalled.\nPoll instance_status again — a later probe may resolve it. Clearing "
+            "the record is a person's call."
+        )
     return "Still starting. Poll instance_status until state is ready — each poll re-checks it."
 
 
@@ -184,6 +204,10 @@ def _inspect(manager: InstanceManager, arguments: dict[str, Any]) -> str:
     lines = _clamp(arguments.get("log_lines"), DEFAULT_LOG_LINES, MAX_LOG_LINES)
     try:
         view = manager.get(instance_id)
+        # Kept for an unprovable view, and suppressed only for a proved exit:
+        # a successful health check on a row whose identity cannot be proved
+        # is the most useful thing an operator or an agent can be handed — it
+        # says *something* is answering on that port.
         health = manager.health(instance_id) if view.state != InstanceState.EXITED else None
         logs = manager.logs(instance_id, tail=lines) if lines else None
     except EXPECTED_FAILURES as exc:

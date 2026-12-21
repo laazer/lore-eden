@@ -11,7 +11,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum
 
-from lore_eden.instances.manager import InstanceLaunchError, InstanceNotFoundError, NotManagedError
+from lore_eden.instances.manager import (
+    InstanceLaunchError,
+    InstanceNotFoundError,
+    LivenessUnknownError,
+    NotManagedError,
+)
 from lore_eden.instances.ports import NoFreePortError
 from lore_eden.instances.templates import TemplateParamError, UnknownTemplateError
 
@@ -21,6 +26,9 @@ class FailureKind(str, Enum):
     UNKNOWN_TEMPLATE = "unknown_template"
     INVALID_PARAMS = "invalid_params"
     NOT_MANAGED = "not_managed"
+    #: Its identity could not be proved, so nothing was signalled. Retryable,
+    #: unlike NOT_MANAGED: a later probe may be able to answer.
+    LIVENESS_UNKNOWN = "liveness_unknown"
     NO_FREE_PORT = "no_free_port"
     LAUNCH_FAILED = "launch_failed"
 
@@ -38,6 +46,7 @@ _FAILURES: dict[type[Exception], Failure] = {
     UnknownTemplateError: Failure(FailureKind.UNKNOWN_TEMPLATE, 404),
     TemplateParamError: Failure(FailureKind.INVALID_PARAMS, 422),
     NotManagedError: Failure(FailureKind.NOT_MANAGED, 409),
+    LivenessUnknownError: Failure(FailureKind.LIVENESS_UNKNOWN, 409, retryable=True),
     NoFreePortError: Failure(FailureKind.NO_FREE_PORT, 503, retryable=True),
     InstanceLaunchError: Failure(FailureKind.LAUNCH_FAILED, 500),
 }

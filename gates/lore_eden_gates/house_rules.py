@@ -21,7 +21,8 @@ Configuration lives in ``.lore-eden-gates.json`` at the repo root::
     {
       "mid_dot_helper": "myapp.dot_line.Dot / mid_dot",
       "git_subprocess_helper": "myapp.services.git_subprocess.run_git",
-      "git_subprocess_helper_path": "myapp/services/git_subprocess.py"
+      "git_subprocess_helper_path": "myapp/services/git_subprocess.py",
+      "surfacing_calls": ["emit_error"]
     }
 
 JSON rather than TOML because these gates are invoked as plain ``python3``
@@ -86,6 +87,14 @@ class HouseRules:
     #: ``ungated_globs``: the next reader needs to know whether it still holds.
     excluded_gates: dict[str, str] = field(default_factory=dict)
 
+    #: This repo's own names for "the failure was reported somewhere a human
+    #: will find it", on top of the universal ones the silent-exception gate
+    #: already knows (``print``, ``print_exc``, ``capture_exception`` and the
+    #: warning-and-above logger methods). A codebase that routes failures
+    #: through ``emit_error`` or ``report_to_operator`` names them here, or the
+    #: gate reads those handlers as silent. Empty means only the universal set.
+    surfacing_calls: list[str] = field(default_factory=list)
+
     #: Glob -> why it needs no gate, for every tracked path no gate grades.
     #: Read by ``gate_coverage_check``: a file type nobody decided about is the
     #: thing that rule exists to surface, so the exemption carries a reason
@@ -113,12 +122,14 @@ _FIELDS = {
     "css_token_source",
     "ungated_globs",
     "excluded_gates",
+    "surfacing_calls",
 }
 
-#: The one key whose value is an object rather than a string. Kept explicit so
-#: the type check below stays a whitelist: a new string key needs no change
-#: here, and a new structured one has to be added on purpose.
+#: The keys whose values are not strings. Kept explicit so the type check below
+#: stays a whitelist: a new string key needs no change here, and a new
+#: structured one has to be added on purpose.
 _OBJECT_FIELDS = {"ungated_globs", "excluded_gates"}
+_LIST_FIELDS = {"surfacing_calls"}
 
 
 def _validate_value(config_path: Path, key: str, value: object) -> None:
@@ -128,6 +139,16 @@ def _validate_value(config_path: Path, key: str, value: object) -> None:
     function past the complexity cap — which the diff filter caught on the
     commit adding it, doing exactly what it is for.
     """
+    if key in _LIST_FIELDS:
+        if not isinstance(value, list) or not all(  # py-org: allow-isinstance (no Pydantic here by design)
+            isinstance(item, str) and item.strip()  # py-org: allow-isinstance — see above
+            for item in value
+        ):
+            raise HouseRulesError(
+                f"{config_path}: `{key}` must be a list of non-empty names, got "
+                f"{type(value).__name__}"
+            )
+        return
     if key not in _OBJECT_FIELDS:
         if not isinstance(value, str):  # py-org: allow-isinstance (no Pydantic here by design)
             raise HouseRulesError(

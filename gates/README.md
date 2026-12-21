@@ -36,7 +36,7 @@ report a file clean.
 | Script | Enforces |
 |---|---|
 | `py_organization_check.py` | File/class size caps (growth-only), `__init__` minimalism, duplicate function bodies, dynamic `getattr`/`setattr`, `isinstance`, string vocabularies that should be enums |
-| `py_silent_except_check.py` | Broad `except` with an inert body — reports a success the code never had |
+| `py_silent_except_check.py` | A handler that discards the failure: a broad `except` with an inert body, or any catch returning a success-shaped value the signature says cannot mean failure |
 | `py_git_subprocess_check.py` | `git`/`gh` subprocess calls routed through an env-scrubbing wrapper (opt-in, see below) |
 | `py_defensive_normalization_check.py` | `str(x).strip().lower()` in a comparison — re-normalizing a value that should be constrained at its source |
 | `ts_organization_check.cjs` | File size caps, no `fetch`/`axios` in `.tsx`, duplicate bodies, cross-codebase DRY, barrel size, inline `instanceof Error` ternaries |
@@ -111,7 +111,18 @@ Both stay **off until configured**, in `.lore-eden-gates.json` at the repo root:
   file allowed to build a raw git argv. `lore_eden.git.run_git` is a ready
   implementation, which is what this repo points itself at.
 
-These two rules and the helpers that satisfy them ship in the same repository
+One more key tunes a rule that is **on** by default rather than enabling one:
+
+- **`surfacing_calls`** — a list of this repo's own names for "the failure was
+  reported somewhere a human will find it". `py_silent_except_check` already
+  knows the universal ones (`print`, `print_exc`, `capture_exception`, and the
+  logger methods at warning and above); a codebase that routes failures through
+  its own `emit_error` has to say so, or the rule reads every one of those
+  handlers as silent and the finding names no fix. Unlike the two above, the
+  default is not "off" — it is the universal set, which is correct for a repo
+  with no such helper.
+
+These rules and the helpers that satisfy them ship in the same repository
 but install by different routes — the gates by filesystem path, the package by
 pip — so neither imports the other, and a repo may adopt the gates without the
 package. Naming a helper you do not have is the one configuration that makes a
@@ -259,6 +270,20 @@ Ported here from loregarden's copies:
 | an unborn HEAD is gradable, not unexaminable | `unborn_worktree`, and the four ref-based queries that now use it |
 | a diff that emitted a header but described nothing | `suppressed_diff_paths`, now parsed-count vs numstat-count |
 | the scope resolved once, for a caller in another language | `--emit-scope-json`, and the 483 lines it deleted from the `.cjs` |
+| a handler that lies in its signature rather than in its catch | `_returns_success_shape` and the path walk under it, in `py_silent_except_check` |
+
+Still ahead on loregarden's side, and so still blocking the cutover — each is
+its own rule rather than a refinement of one already here:
+
+* the **debug/info** rule (`_quiet_only`): a failure logged below the default
+  handler level is logged nowhere.
+* the **waiver reason** requirement: `# py-silent: allow` with nothing after it
+  waives nothing, because a reviewer cannot verify a reason nobody wrote. Their
+  copy also reads the marker from the comment block above the handler; this one
+  reads only the handler's own line, so a waiver written for one copy may not
+  be seen by the other. Write the reason inline until this is reconciled.
+* the **unclassified construct** report (`gate_unclassified`): a statement the
+  path walk has no arm for is named rather than read as inert.
 
 Two claims that prompted this turned out to be stale and were **not** ported,
 because the fix was already here: the symlink-cycle `RuntimeError` (ELOOP) catch
@@ -279,7 +304,12 @@ The trees still differ, and these are the reasons:
   there. Two implementations of one idea; theirs is tied to their runner.
 * **Generalised gates.** `py_git_subprocess_check`, `pylint_diff_filter` and
   `select_pytest_targets` take their repo's helper, prefix and package as
-  configuration here and hardcode loregarden's there. `py_organization_check`
+  configuration here and hardcode loregarden's there. `py_silent_except_check`
+  is the same: its "a human will see this" names are the universal ones plus
+  `surfacing_calls` from `.lore-eden-gates.json`, where loregarden's copy has
+  `emit_error` and `emit_execution_update` built in. **Set that key when
+  installing into loregarden**, or handlers that report through those helpers
+  become findings. `py_organization_check`
   carries loregarden's `Dot`/`mid_dot` rules as house rules rather than as
   built-ins.
 * **Parser resolution in the `.cjs`.** Here it tries this package's own

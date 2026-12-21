@@ -1,7 +1,10 @@
 """``python -m lore_eden.instances`` — find instances from a shell.
 
-Discovery only: ``list``, ``url``, ``logs`` and ``stop``. Launching needs a
+Discovery only: ``list``, ``url``, ``logs``, ``stop`` and ``forget``. Launching needs a
 host's templates, so a host exposes that through its own API or CLI.
+
+``forget`` clears a record without signalling anything, which is the only way
+to clear a row whose identity this host cannot prove.
 
 ``url`` is the piece scripts use to connect::
 
@@ -16,9 +19,15 @@ from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable
 
-from lore_eden.instances.manager import InstanceManager, NotManagedError
-from lore_eden.instances.models import InstanceState
+from lore_eden.instances.manager import (
+    LivenessUnknownError,
+    NotManagedError,
+    ReapingInstanceManager,
+    reaping_instance_manager,
+)
+from lore_eden.instances.models import InstanceRecord, InstanceState
 from lore_eden.instances.registry import FileInstanceRegistry
 from lore_eden.instances.templates import TemplateCatalog
 
@@ -35,39 +44,86 @@ def _parser() -> argparse.ArgumentParser:
     logs.add_argument("--tail", type=int, default=50)
     stop = sub.add_parser("stop", help="stop a launched instance, or dismiss an exited one")
     stop.add_argument("ref")
+    forget = sub.add_parser(
+        "forget",
+        help="remove an instance's record without signalling anything — the only way "
+        "to clear a row whose identity cannot be proved",
+    )
+    forget.add_argument("ref")
     return parser
+
+
+def _list(manager: ReapingInstanceManager, args: argparse.Namespace) -> int:
+    listing = manager.list(args.project)
+    for view in listing.instances:
+        print(f"{view.id}\t{view.project}\t{view.name}\t{view.kind.value}\t{view.state.value}\t{view.url}")
+    for bad in listing.unreadable:
+        print(f"unreadable record {bad.path}: {bad.error}", file=sys.stderr)
+    return 1 if listing.unreadable else 0
+
+
+def _url(manager: ReapingInstanceManager, record: InstanceRecord, _args: argparse.Namespace) -> int:
+    """The URL of an instance a caller can actually connect to.
+
+    Unknown is not connectable. The documented contract is that a caller's
+    ``|| fallback`` is taken when nothing live matches, and printing a URL
+    whose owner cannot be proved aims a script at a port someone else may hold.
+    """
+    view = manager.refresh(record)
+    if view.state == InstanceState.UNKNOWN:
+        print(view.liveness_detail, file=sys.stderr)
+        return 1
+    if view.state == InstanceState.EXITED:
+        print(f"{view.id} is not running: {view.last_error}", file=sys.stderr)
+        return 1
+    print(view.url)
+    return 0
+
+
+def _logs(manager: ReapingInstanceManager, record: InstanceRecord, args: argparse.Namespace) -> int:
+    print("\n".join(manager.logs(record.id, tail=args.tail).lines))
+    return 0
+
+
+def _forget(
+    manager: ReapingInstanceManager, record: InstanceRecord, _args: argparse.Namespace
+) -> int:
+    manager.forget(record.id)
+    return 0
+
+
+def _stop(
+    manager: ReapingInstanceManager, record: InstanceRecord, _args: argparse.Namespace
+) -> int:
+    try:
+        manager.stop(record.id)
+    except (NotManagedError, LivenessUnknownError) as exc:
+        # Both already say what to do next — the unprovable one carries the
+        # exact `forget` command — so printing it is the whole job.
+        print(str(exc), file=sys.stderr)
+        return 1
+    return 0
+
+
+#: The subcommands that name one instance, by the name argparse hands back.
+_BY_REF: dict[str, Callable[[ReapingInstanceManager, InstanceRecord, argparse.Namespace], int]] = {
+    "url": _url,
+    "logs": _logs,
+    "forget": _forget,
+    "stop": _stop,
+}
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
-    manager = InstanceManager(FileInstanceRegistry(), TemplateCatalog())
+    manager = reaping_instance_manager(FileInstanceRegistry(), TemplateCatalog())
     if args.command == "list":
-        listing = manager.list(args.project)
-        for view in listing.instances:
-            print(f"{view.id}\t{view.project}\t{view.name}\t{view.kind.value}\t{view.state.value}\t{view.url}")
-        for bad in listing.unreadable:
-            print(f"unreadable record {bad.path}: {bad.error}", file=sys.stderr)
-        return 1 if listing.unreadable else 0
+        return _list(manager, args)
     record = manager.registry.resolve(args.project, args.ref)
     if record is None:
         print(f"no instance matching {args.ref!r}", file=sys.stderr)
         return 1
-    if args.command == "url":
-        view = manager.refresh(record)
-        if view.state == InstanceState.EXITED:
-            print(f"{view.id} is not running: {view.last_error}", file=sys.stderr)
-            return 1
-        print(view.url)
-        return 0
-    if args.command == "logs":
-        print("\n".join(manager.logs(record.id, tail=args.tail).lines))
-        return 0
-    try:
-        manager.stop(record.id)
-    except NotManagedError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
-    return 0
+    return _BY_REF[args.command](manager, record, args)
 
 
 if __name__ == "__main__":

@@ -16,7 +16,7 @@ from __future__ import annotations
 from datetime import datetime
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class InstanceKind(str, Enum):
@@ -52,6 +52,43 @@ class InstanceState(str, Enum):
     #: The process is gone. Kept until someone dismisses it, so a crash is
     #: visible with its log rather than silently vanishing from the list.
     EXITED = "exited"
+    #: Nothing could be proved either way — the record was written on another
+    #: host, carries no identity token, or this host cannot read a process
+    #: start time. Not an outcome: the absence of one. Nothing is signalled on
+    #: an instance in this state, and an operator clears it with `forget`.
+    UNKNOWN = "unknown"
+
+
+class RegistrationSource(str, Enum):
+    """Who wrote the record — provenance, and never a permission.
+
+    This replaced a ``managed: bool`` whose own docstring was "True when the
+    launcher started it and *may therefore stop it*": a permission, in a bool,
+    in a world-readable JSON file, read as a gate by three callers and mirrored
+    to the browser. What a caller may do is computed by the server into
+    :attr:`InstanceView.actions`; nothing reads this field to decide that.
+    """
+
+    #: A launcher started it and wrote this record for it.
+    LAUNCHER = "launcher"
+    #: The process advertised itself. Someone else started it.
+    SELF = "self"
+
+
+class InstanceAction(str, Enum):
+    """What the server says this caller may do with a row.
+
+    Reading a log is deliberately not here: ``log_path is not None`` is data,
+    not permission, and a button driven by data does not belong in a list of
+    things a caller is allowed to do.
+    """
+
+    #: Stop it if it is running, and remove its record either way.
+    STOP = "stop"
+    #: Remove the record and nothing else. Signals nothing, so it needs no
+    #: reclaim capability — it is the only way to clear a row whose identity
+    #: cannot be proved.
+    FORGET = "forget"
 
 
 class InstanceRecord(BaseModel):
@@ -71,9 +108,13 @@ class InstanceRecord(BaseModel):
     #: a server that forked workers does not leave them holding the port. It is
     #: also the guard against PID reuse: a recycled pid is a different group.
     pgid: int | None = None
-    #: True when the launcher started it and may therefore stop it. A process
-    #: that registered itself is someone else's to stop.
-    managed: bool = True
+    #: Who wrote this record. Provenance, not permission — see
+    #: :class:`RegistrationSource`.
+    registration: RegistrationSource = RegistrationSource.LAUNCHER
+    #: Proof that ``pid`` is still the process the launcher started, minted by
+    #: this host's identity probe. Optional, so a record already on disk stays
+    #: readable: it probes as unknown and is refused rather than signalled.
+    identity_token: str | None = None
     host: str
     port: int
     url: str
@@ -114,11 +155,49 @@ class InstanceRecord(BaseModel):
     #: so an idle stop is visible rather than an instance silently vanishing.
     idle_stopped_at: datetime | None = None
 
+    @model_validator(mode="before")
+    @classmethod
+    def _registration_from_legacy_managed(cls, data: object) -> object:
+        """Read a record written before ``managed`` became ``registration``.
+
+        Without this, pydantic's default ``extra="ignore"`` drops ``managed``
+        and takes the field default — silently promoting the self-registered
+        main server to ``launcher`` and offering Stop on a process this host
+        has no business stopping. An explicit ``registration`` wins, so a new
+        record is never re-derived from a stale field a host left behind.
+        """
+        # A JSON object off disk, written by a build that predates this
+        # field. There is no model to parse it into yet — parsing it is what
+        # this validator does.
+        if not isinstance(data, dict):  # py-org: allow-isinstance
+            return data
+        if data.get("registration") is not None or data.get("managed") is None:
+            return data
+        source = RegistrationSource.LAUNCHER if data["managed"] else RegistrationSource.SELF
+        return {**data, "registration": source}
+
 
 class InstanceView(InstanceRecord):
-    """A record with the state derived from the live process table."""
+    """A record with the state derived from the live process table.
+
+    ``actions`` is the server's answer to "what may this caller do with this
+    row", computed from the record's provenance, the liveness verdict and
+    whether the manager holding it can reap at all. The client renders exactly
+    those and reads nothing else to decide: a permission flag a client could
+    read out of a record is the defect ``managed`` was deleted for, and a
+    client deciding from one reproduces it a layer up.
+    """
 
     state: InstanceState
+    #: What this caller may do with the row, decided here.
+    actions: list[InstanceAction] = Field(default_factory=list)
+    #: Why there is no Stop, when there is not. Shown in the action slot.
+    no_stop_reason: str | None = None
+    #: Why liveness could not be proved, in words an operator can act on.
+    #: Set only for the unknown verdict, and never ``last_error``, which means
+    #: why the instance *failed* — a probe that cannot answer is not a failure
+    #: of the instance, and may well be running fine.
+    liveness_detail: str | None = None
     #: Kept off every response: a host's template may put a credential in its
     #: environment, and a listing is for finding instances, not reading them.
     launch_env: dict[str, str] | None = Field(default=None, exclude=True)

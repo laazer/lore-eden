@@ -4,24 +4,33 @@
 
 import React, { useState } from 'react';
 
-import { Button, Spinner, Tag } from '../controls';
+import { Button, ConfirmDialog, Spinner, Tag } from '../controls';
 import type { Tone } from '../controls';
 import { describeError } from '../util/errors';
 import type { InstancesClient } from './client';
 import type { InstanceLogs, InstanceState, InstanceView } from './types';
 
+// Exhaustive `Record<InstanceState, …>` on purpose: a sixth state is a compile
+// error here rather than a blank tag in the list.
 const STATE_TONE: Record<InstanceState, Tone> = {
   starting: 'neutral',
   ready: 'ok',
   stalled: 'warn',
   exited: 'crit',
+  // `warn` and not `crit`: `crit` is for `exited`, which is a proved outcome,
+  // and this is the absence of one.
+  unknown: 'warn',
 };
 
+// Operator-side phrases, not enum names — `stalled` already reads "Not ready".
+// The value stays `unknown` everywhere else: the CLI, the JSON and MCP all
+// print it, and only the browser relabels it.
 const STATE_LABEL: Record<InstanceState, string> = {
   starting: 'Starting',
   ready: 'Ready',
   stalled: 'Not ready',
   exited: 'Exited',
+  unknown: "Can't tell",
 };
 
 export interface InstanceRowProps {
@@ -29,8 +38,10 @@ export interface InstanceRowProps {
   /** Name of the instance this one targets, when it is a client. */
   targetName?: string;
   client: InstancesClient;
+  /** A stop or a forget is in flight for this row. */
   stopping: boolean;
   onStop(instance: InstanceView): void;
+  onForget(instance: InstanceView): void;
 }
 
 function LogTail({ client, id }: { client: InstancesClient; id: string }): React.ReactElement {
@@ -67,9 +78,15 @@ export function InstanceRow({
   client,
   stopping,
   onStop,
+  onForget,
 }: InstanceRowProps): React.ReactElement {
   const [showLogs, setShowLogs] = useState(false);
+  const [confirmingForget, setConfirmingForget] = useState(false);
   const exited = instance.state === 'exited';
+  // What this row may offer is read off `instance.actions` and nothing else —
+  // not `registration`, not `state`. The server decides; the row obeys.
+  const canStop = instance.actions.includes('stop');
+  const canForget = instance.actions.includes('forget');
   const logsId = `le-instance-logs-${instance.id}`;
   const labels = Object.entries(instance.labels);
 
@@ -108,6 +125,9 @@ export function InstanceRow({
           {instance.ready_timeout_seconds}s. Check its log.
         </p>
       )}
+      {instance.liveness_detail !== null && (
+        <p className="le-instances__note">{instance.liveness_detail}</p>
+      )}
       <div className="le-instances__actions">
         {instance.log_path !== null && (
           <Button
@@ -120,7 +140,7 @@ export function InstanceRow({
             {showLogs ? 'Hide log' : 'Log'}
           </Button>
         )}
-        {instance.managed ? (
+        {canStop && (
           <Button
             variant={exited ? 'ghost' : 'danger'}
             size="sm"
@@ -130,12 +150,37 @@ export function InstanceRow({
           >
             {stopping ? 'Stopping…' : exited ? 'Dismiss' : 'Stop'}
           </Button>
-        ) : (
-          <span className="le-instances__meta" title="It registered itself; stop it where it was started.">
-            Not managed here
-          </span>
+        )}
+        {canForget && (
+          <Button
+            variant="danger"
+            size="sm"
+            disabled={stopping}
+            aria-busy={stopping}
+            onClick={() => setConfirmingForget(true)}
+          >
+            {stopping ? 'Forgetting…' : 'Forget'}
+          </Button>
+        )}
+        {!canStop && !canForget && instance.no_stop_reason !== null && (
+          <span className="le-instances__meta">{instance.no_stop_reason}</span>
         )}
       </div>
+      <ConfirmDialog
+        open={confirmingForget}
+        title={`Forget ${instance.name}?`}
+        description={
+          <>
+            This removes the registry record only. Nothing is signalled, so if the process is
+            still running it keeps port {instance.port} — find and stop it yourself.
+          </>
+        }
+        confirmLabel="Forget record"
+        danger
+        busy={stopping}
+        onCancel={() => setConfirmingForget(false)}
+        onConfirm={() => onForget(instance)}
+      />
       {showLogs && (
         <div id={logsId}>
           <LogTail client={client} id={instance.id} />

@@ -34,11 +34,24 @@ from __future__ import annotations
 
 import argparse
 import ast
-import os
 import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+_GATES_DIR = Path(__file__).resolve().parent
+if str(_GATES_DIR) not in sys.path:
+    sys.path.insert(0, str(_GATES_DIR))
+
+from interpreter import require_python  # noqa: E402 - sys.path is set up just above
+
+# Before the import below, not inside main(): `precommit_git_diff` calls
+# require_python() at import time, so the check has to come first.
+require_python()
+
+from precommit_git_diff import (  # noqa: E402 - deliberately after require_python(), see interpreter.py
+    scrubbed_git_env,
+)
 
 EXIT_SELECTED = 0
 EXIT_RUN_EVERYTHING = 2
@@ -101,11 +114,22 @@ class Layout:
 
 def _run_git(args: list[str], repo: Path) -> str:
     """Git through a scrubbed environment: GIT_DIR beats cwd, and a pre-push hook
-    in a worktree inherits it pointing at the main checkout."""
-    env_blocklist = ("GIT_DIR", "GIT_WORK_TREE")
-    env = {k: v for k, v in os.environ.items() if k not in env_blocklist}
+    in a worktree inherits it pointing at the main checkout.
+
+    The scrub is the sibling gate's, not a list of our own. The fork this
+    replaced named two variables; an injected `GIT_CONFIG_KEY_`/`VALUE_` pair
+    setting `core.attributesFile` can mark sources `-diff` and empty the diff
+    this selector reads while `--name-only` still lists the file, and a
+    selector choosing from a diff that lies runs the wrong tests and reports a
+    pass.
+    """
     proc = subprocess.run(
-        ["git", *args], cwd=repo, capture_output=True, text=True, check=False, env=env
+        ["git", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=scrubbed_git_env(),
     )
     if proc.returncode != 0:
         return ""

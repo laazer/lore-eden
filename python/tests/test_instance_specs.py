@@ -11,10 +11,11 @@ from pathlib import Path
 import pytest
 from lore_eden.instances import (
     FileInstanceRegistry,
+    InstanceAction,
     InstanceKind,
-    InstanceManager,
     InstanceState,
     LaunchRequest,
+    ReapingInstanceManager,
     SpecTemplate,
     TemplateCatalog,
     TemplateFileError,
@@ -23,6 +24,7 @@ from lore_eden.instances import (
     list_worktrees,
     load_template_file,
     parse_template_file,
+    reaping_instance_manager,
     register_self,
     validate_spec,
 )
@@ -69,7 +71,7 @@ def _spec(**overrides) -> TemplateSpec:
 
 
 @pytest.fixture
-def manager(repo: Path, registry: FileInstanceRegistry) -> Iterator[InstanceManager]:
+def manager(repo: Path, registry: FileInstanceRegistry) -> Iterator[ReapingInstanceManager]:
     catalog = TemplateCatalog()
     catalog.register(
         SpecTemplate(_spec(), name="demo/api", project="demo", worktrees=lambda: list_worktrees(repo),
@@ -81,10 +83,10 @@ def manager(repo: Path, registry: FileInstanceRegistry) -> Iterator[InstanceMana
             name="demo/web", project="demo", worktrees=lambda: list_worktrees(repo), registry=registry,
         )
     )
-    built = InstanceManager(registry, catalog)
+    built = reaping_instance_manager(registry, catalog)
     yield built
     for view in built.list().instances:
-        if view.managed:
+        if InstanceAction.STOP in view.actions:
             built.stop(view.id)
 
 
@@ -158,7 +160,7 @@ def test_a_stored_spec_is_validated_the_same_way() -> None:
 # -- launching -----------------------------------------------------------------
 
 
-def test_launches_in_the_chosen_worktree(manager: InstanceManager, tmp_path: Path) -> None:
+def test_launches_in_the_chosen_worktree(manager: ReapingInstanceManager, tmp_path: Path) -> None:
     feat = str((tmp_path / "feat-x").resolve())
     info = next(t for t in manager.templates.describe_all() if t.name == "demo/api")
     assert [p.key for p in info.params] == ["worktree", "mode"]
@@ -171,7 +173,7 @@ def test_launches_in_the_chosen_worktree(manager: InstanceManager, tmp_path: Pat
     assert manager.wait_ready(view.id).state == InstanceState.READY
 
 
-def test_a_path_that_is_not_a_worktree_is_refused(manager: InstanceManager) -> None:
+def test_a_path_that_is_not_a_worktree_is_refused(manager: ReapingInstanceManager) -> None:
     with pytest.raises(TemplateParamError, match="must be one of"):
         manager.launch(LaunchRequest(template="demo/api", params={"worktree": "/etc"}))
 
@@ -187,10 +189,10 @@ def test_a_symlink_out_of_the_worktree_is_refused(
     catalog = TemplateCatalog()
     catalog.register(template)
     with pytest.raises(TemplateParamError, match="outside"):
-        InstanceManager(registry, catalog).launch(LaunchRequest(template="x"))
+        reaping_instance_manager(registry, catalog).launch(LaunchRequest(template="x"))
 
 
-def test_a_client_gets_the_chosen_servers_url(manager: InstanceManager, registry: FileInstanceRegistry) -> None:
+def test_a_client_gets_the_chosen_servers_url(manager: ReapingInstanceManager, registry: FileInstanceRegistry) -> None:
     main = register_self(registry, project="demo", name="main", kind=InstanceKind.SERVER,
                          host="127.0.0.1", port=8000)
     assert main is not None
@@ -206,6 +208,6 @@ def test_a_client_gets_the_chosen_servers_url(manager: InstanceManager, registry
     main.release()
 
 
-def test_a_client_pointed_at_a_missing_main_is_told_so(manager: InstanceManager) -> None:
+def test_a_client_pointed_at_a_missing_main_is_told_so(manager: ReapingInstanceManager) -> None:
     with pytest.raises(TemplateParamError, match="no main server of demo"):
         manager.launch(LaunchRequest(template="demo/web", params={"target": "main"}))

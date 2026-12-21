@@ -32,15 +32,24 @@ export interface UseInstancesResult {
   error: Error | null;
   /** True only before anything has loaded — not on every poll. */
   loading: boolean;
-  /** Ids with a stop in flight, so a second click cannot fire it twice. */
+  /**
+   * Ids with a stop *or a forget* in flight, so a second press cannot fire it
+   * twice. One set, by id: a boolean would freeze every other row for as long
+   * as one write took, and unclearable rows arrive in batches.
+   */
   stopping: ReadonlySet<string>;
   launching: boolean;
   refresh(): Promise<void>;
   /** Rejects with the server's reason; the caller decides how to show it. */
   launch(request: LaunchRequest): Promise<InstanceView>;
   stop(id: string): Promise<void>;
+  /** Removes the record only; signals nothing. Mirrors `stop`'s discipline. */
+  forget(id: string): Promise<void>;
 }
 
+// `starting` only. The fast cadence exists to catch a transition the poll
+// itself causes; re-asking a probe that cannot answer every 1.5s forever
+// changes nothing and costs a probe per row. The idle poll and Refresh re-ask.
 const anyStarting = (listing: InstanceListing | null): boolean =>
   listing?.instances.some((i) => i.state === 'starting') ?? false;
 
@@ -116,11 +125,13 @@ export function useInstances(
     [client, refresh],
   );
 
-  const stop = useCallback(
-    async (id: string) => {
+  // `stop` and `forget` differ only in the request they send, so the in-flight
+  // bookkeeping and the refresh afterwards are written once.
+  const inFlightCall = useCallback(
+    async (id: string, send: (value: string) => Promise<void>) => {
       setStopping((prev) => new Set(prev).add(id));
       try {
-        await client.stop(id);
+        await send(id);
         await refresh();
       } finally {
         if (mounted.current) {
@@ -132,7 +143,17 @@ export function useInstances(
         }
       }
     },
-    [client, refresh],
+    [refresh],
+  );
+
+  const stop = useCallback(
+    (id: string) => inFlightCall(id, (value) => client.stop(value)),
+    [client, inFlightCall],
+  );
+
+  const forget = useCallback(
+    (id: string) => inFlightCall(id, (value) => client.forget(value)),
+    [client, inFlightCall],
   );
 
   return {
@@ -145,5 +166,6 @@ export function useInstances(
     refresh,
     launch,
     stop,
+    forget,
   };
 }

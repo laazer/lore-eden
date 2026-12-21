@@ -33,6 +33,7 @@ from lore_eden.instances import (
     LaunchRequest,
     NoFreePortError,
     NotManagedError,
+    RegistrationSource,
     TemplateCatalog,
     TemplateInfo,
     TemplateParam,
@@ -46,6 +47,7 @@ from lore_eden.instances import __main__ as cli
 from lore_eden.instances import manager as manager_module
 from lore_eden.instances.ports import instance_url
 from lore_eden.instances.registry import derive_state
+from lore_eden.supervision import Liveness
 
 
 @pytest.fixture
@@ -130,20 +132,54 @@ def test_an_id_that_is_not_a_slug_cannot_reach_outside_the_registry(
 
 
 def test_a_dead_pid_reads_as_exited(registry: FileInstanceRegistry) -> None:
-    view = registry.view(_record(pid=2**22 + 7))
-    assert view.state == InstanceState.EXITED
+    """Against the host's own probe, so the real one is exercised somewhere. A
+    pid above every ceiling is one no process holds, which is the token's own
+    namespace answering ``owner_absent`` rather than a bare existence check.
+    """
+    absent = 2**22 + 7
+    # Built from a token this host minted for a pid it *does* hold, with the
+    # pid swapped: that is what a record left behind by a process that exited
+    # looks like on disk, and it is not something `mint` can be asked for.
+    mine = registry.probe.mint(os.getpid())
+    stale = mine.replace(f"|pid={os.getpid()}|", f"|pid={absent}|")
+    record = _record(pid=absent, identity_token=stale)
+
+    assert registry.view(record).state == InstanceState.EXITED
 
 
-def test_a_recycled_pid_in_another_group_reads_as_exited(registry: FileInstanceRegistry) -> None:
-    # Alive pid, but not the group the launcher created: someone else's process.
-    view = registry.view(_record(pid=os.getpid(), pgid=os.getpgid(os.getpid()) + 1))
-    assert view.state == InstanceState.EXITED
+def test_a_recycled_pid_reads_as_exited_rather_than_alive(
+    registry: FileInstanceRegistry,
+) -> None:
+    """What the pgid check used to approximate, done by the token instead: a
+    live pid whose start value is not the recorded one is a different process.
+    The group check could only ever catch a reused pid that was *also* given a
+    different group, and ``PermissionError`` skipped it entirely.
+    """
+    token = registry.probe.mint(os.getpid())
+    stale = token.rsplit("|start=", 1)[0] + "|start=1"
+    record = _record(pid=os.getpid(), identity_token=stale)
+
+    assert registry.view(record).state == InstanceState.EXITED
+
+
+def test_a_record_with_no_token_cannot_be_proved_either_way(
+    registry: FileInstanceRegistry,
+) -> None:
+    """A record written before identity tokens existed. It is not reported as
+    exited — nothing has been proved about it — and nothing will be signalled
+    on it."""
+    record = _record(pid=os.getpid(), identity_token=None)
+
+    assert registry.view(record).state == InstanceState.UNKNOWN
 
 
 def test_never_ready_inside_its_budget_is_stalled_not_starting() -> None:
     started = datetime.now(timezone.utc) - timedelta(seconds=30)
     record = _record(started_at=started, ready_timeout_seconds=10)
-    assert derive_state(record, alive=True, now=datetime.now(timezone.utc)) == InstanceState.STALLED
+    assert (
+        derive_state(record, liveness=Liveness.ALIVE, now=datetime.now(timezone.utc))
+        == InstanceState.STALLED
+    )
 
 
 def test_register_self_is_found_as_main_and_released(registry: FileInstanceRegistry) -> None:
@@ -151,7 +187,8 @@ def test_register_self_is_found_as_main_and_released(registry: FileInstanceRegis
                            host="127.0.0.1", port=8000)
     assert handle is not None
     found = registry.find_main("demo")
-    assert found is not None and found.url == "http://127.0.0.1:8000" and not found.managed
+    assert found is not None and found.url == "http://127.0.0.1:8000"
+    assert found.registration is RegistrationSource.SELF
     handle.release()
     assert registry.find_main("demo") is None
 
@@ -177,7 +214,9 @@ def test_release_leaves_a_newer_main_alone(registry: FileInstanceRegistry) -> No
     handle = register_self(registry, project="demo", name="main", kind=InstanceKind.SERVER,
                            host="127.0.0.1", port=8000)
     assert handle is not None
-    registry.put(handle.record.model_copy(update={"pid": os.getppid()}))
+    # A different *token*, not merely a different pid: a recycled pid is the
+    # same number, which is why the comparison moved off it.
+    registry.put(handle.record.model_copy(update={"identity_token": "a-newer-process"}))
     handle.release()
     assert registry.get(handle.record.id) is not None
 
@@ -232,7 +271,7 @@ def test_launch_becomes_ready_and_stop_frees_everything(manager: InstanceManager
     manager.stop(view.id)
     assert manager.registry.get(view.id) is None
     assert not Path(view.data_dir or "").exists()
-    assert not manager.registry.is_alive(ready)
+    assert manager.registry.liveness(ready).liveness is not Liveness.ALIVE
 
 
 def test_two_launches_get_different_ports(manager: InstanceManager) -> None:
@@ -278,7 +317,7 @@ def test_stop_escalates_past_an_ignored_sigterm(manager: InstanceManager) -> Non
     assert view.state == InstanceState.READY
     with mock.patch.object(manager_module, "STOP_GRACE_SECONDS", 0.5):
         manager.stop(view.id)
-    assert not manager.registry.is_alive(view)
+    assert manager.registry.liveness(view).liveness is not Liveness.ALIVE
 
 
 def test_a_self_registered_live_instance_cannot_be_stopped(manager: InstanceManager) -> None:
@@ -332,6 +371,16 @@ def leader(manager: InstanceManager) -> Iterator[_Leader]:
     built.close()
 
 
+def _leader_record(manager, pid: int) -> InstanceRecord:
+    """A record naming a real group, with a token the host's probe will match.
+
+    ``_terminate`` takes the record rather than a bare pgid now: the SIGKILL
+    step re-probes the record's identity, so a pgid alone is no longer enough
+    to decide whether it may fire.
+    """
+    return _record(pid=pid, pgid=pid, identity_token=manager.registry.probe.mint(pid))
+
+
 def _group_is_gone(pgid: int) -> bool:
     try:
         os.killpg(pgid, 0)
@@ -345,7 +394,7 @@ def test_stop_treats_a_group_holding_only_its_exited_leader_as_gone(
 ) -> None:
     leader.child.send_signal(signal.SIGTERM)
     leader.wait_exited_unreaped()
-    manager._terminate(leader.child.pid, "zombie-leader")
+    manager._terminate(_leader_record(manager, leader.child.pid), "zombie-leader")
     assert leader.child.returncode is not None
     assert _group_is_gone(leader.child.pid)
 
@@ -367,7 +416,7 @@ def test_stop_treats_a_leader_exiting_after_its_poll_as_gone(
         return real_poll()
 
     with mock.patch.object(leader.child, "poll", side_effect=exits_just_after_poll):
-        manager._terminate(leader.child.pid, "zombie-leader")
+        manager._terminate(_leader_record(manager, leader.child.pid), "zombie-leader")
     assert leader.child.returncode is not None
     assert _group_is_gone(leader.child.pid)
 
@@ -388,7 +437,7 @@ def test_stop_treats_a_leader_exiting_before_its_sigkill_as_gone(
         mock.patch.object(manager_module, "STOP_GRACE_SECONDS", 0),
         mock.patch.object(manager_module.os, "killpg", side_effect=exits_before_sigkill),
     ):
-        manager._terminate(leader.child.pid, "zombie-leader")
+        manager._terminate(_leader_record(manager, leader.child.pid), "zombie-leader")
     assert leader.child.returncode is not None
     assert _group_is_gone(leader.child.pid)
 
@@ -404,7 +453,7 @@ def test_stop_raises_eperm_it_cannot_explain_by_its_own_exited_child(
         mock.patch.object(manager_module.os, "killpg", side_effect=denied),
     ):
         with pytest.raises(PermissionError):
-            manager._terminate(leader.child.pid, instance_id)
+            manager._terminate(_leader_record(manager, leader.child.pid), instance_id)
     assert leader.child.poll() is None
 
 
@@ -457,7 +506,7 @@ def test_stop_never_reports_eperm_for_a_leader_exiting_on_sigterm(
             child = subprocess.Popen(["sleep", "30"], start_new_session=True)  # noqa: S603 - fixed argv
             manager._children["exiting-leader"] = child
             try:
-                manager._terminate(child.pid, "exiting-leader")
+                manager._terminate(_leader_record(manager, child.pid), "exiting-leader")
                 assert child.returncode == -signal.SIGTERM
             finally:
                 manager._children.pop("exiting-leader", None)
