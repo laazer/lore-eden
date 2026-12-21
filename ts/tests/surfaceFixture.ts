@@ -1,0 +1,228 @@
+/**
+ * Shared readers for the `@lore-eden/ui` export-boundary tests.
+ *
+ * Every helper here reads the repository, not a mock: the boundary is a fact
+ * about files on disk (package.json, src/surface.ts, dist/, README.md,
+ * ci.yml), and a fixture that stood in for any of them would make the whole
+ * suite a test of the fixture.
+ *
+ * Reads are memoised per module instance so a file is walked once per vitest
+ * file rather than once per assertion.
+ */
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+
+export const TS_ROOT = resolve(__dirname, '..');
+export const REPO_ROOT = resolve(TS_ROOT, '..');
+export const SRC = join(TS_ROOT, 'src');
+export const DIST = join(TS_ROOT, 'dist');
+
+export type Tier = 'primitive' | 'adapter';
+export interface PublicSubpath {
+  subpath: string;
+  dir: string;
+  tier: Tier;
+}
+export interface Surface {
+  PUBLIC_SUBPATHS: PublicSubpath[];
+  INTERNAL_DIRS: string[];
+}
+
+function memo<T>(load: () => T): () => T {
+  let value: T;
+  let loaded = false;
+  return () => {
+    if (!loaded) {
+      value = load();
+      loaded = true;
+    }
+    return value;
+  };
+}
+
+/**
+ * `src/surface.ts`, imported for real and shape-checked.
+ *
+ * Imported by computed URL rather than a static specifier so that a missing
+ * file fails one test with a sentence naming what is missing, instead of
+ * failing the whole file at collection time — including the controls that are
+ * meant to prove the probe can see anything at all.
+ */
+export async function loadSurface(): Promise<Surface> {
+  const file = join(SRC, 'surface.ts');
+  if (!existsSync(file)) {
+    throw new Error(
+      'ts/src/surface.ts does not exist. It must export PUBLIC_SUBPATHS ' +
+        '({subpath, dir, tier}) and INTERNAL_DIRS — the public/internal split ' +
+        'is data, not prose.',
+    );
+  }
+  const mod = await import(/* @vite-ignore */ pathToFileURL(file).href);
+  const publicSubpaths = mod.PUBLIC_SUBPATHS;
+  const internalDirs = mod.INTERNAL_DIRS;
+  if (!Array.isArray(publicSubpaths)) {
+    throw new Error('ts/src/surface.ts exports no PUBLIC_SUBPATHS array');
+  }
+  if (!Array.isArray(internalDirs)) {
+    throw new Error('ts/src/surface.ts exports no INTERNAL_DIRS array');
+  }
+  return {
+    PUBLIC_SUBPATHS: publicSubpaths as PublicSubpath[],
+    INTERNAL_DIRS: internalDirs as string[],
+  };
+}
+
+/** Top-level directory names under `ts/src`, sorted. `surface.ts` is a file, not an area. */
+export const srcDirectories = memo((): string[] =>
+  readdirSync(SRC)
+    .filter((entry) => statSync(join(SRC, entry)).isDirectory())
+    .sort(),
+);
+
+function filesUnder(dir: string): string[] {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).flatMap((entry) => {
+    const full = join(dir, entry);
+    return statSync(full).isDirectory() ? filesUnder(full) : [full];
+  });
+}
+
+export const sourceFiles = memo((): string[] => filesUnder(SRC));
+
+/** Top-level `src` areas that ship at least one stylesheet, sorted. */
+export const areasWithStylesheets = memo((): string[] =>
+  srcDirectories()
+    .filter((dir) => filesUnder(join(SRC, dir)).some((file) => file.endsWith('.css')))
+    .sort(),
+);
+
+export const packageJsonText = memo((): string => readFileSync(join(TS_ROOT, 'package.json'), 'utf8'));
+
+/**
+ * `ts/package.json`, parsed. `JSON.parse` preserves the key order of the file,
+ * which is what makes the `types`-before-`import` assertion possible at all.
+ */
+export const packageJson = memo((): Record<string, unknown> => JSON.parse(packageJsonText()));
+
+export const readmeText = memo((): string => readFileSync(join(TS_ROOT, 'README.md'), 'utf8'));
+
+function newestMtime(files: string[]): number {
+  return files.reduce((newest, file) => Math.max(newest, statSync(file).mtimeMs), 0);
+}
+
+/**
+ * Fail — never skip — when `ts/dist` is absent or older than `ts/src`.
+ *
+ * A build-output test that skips when there is no build output is a green
+ * suite proving nothing, which is precisely the failure the criteria name.
+ */
+export const requireFreshDist = memo((): string[] => {
+  if (!existsSync(DIST)) {
+    throw new Error('ts/dist does not exist — run `npm run build` in ts/ before `npm test`.');
+  }
+  const emitted = filesUnder(DIST);
+  if (emitted.length === 0) {
+    throw new Error('ts/dist is empty — run `npm run build` in ts/ before `npm test`.');
+  }
+  const newestSrc = newestMtime(sourceFiles());
+  const newestDist = newestMtime(emitted);
+  if (newestSrc > newestDist) {
+    throw new Error(
+      'ts/dist is older than ts/src — run `npm run build` in ts/ before `npm test`. ' +
+        'A stale dist makes every assertion about the build output a claim about ' +
+        'a previous commit.',
+    );
+  }
+  return emitted;
+});
+
+export const distFiles = (): string[] => requireFreshDist();
+
+export const distJavaScript = (): string[] =>
+  distFiles().filter((file) => /\.(js|mjs|cjs)$/.test(file));
+
+export const distStylesheets = (): string[] => distFiles().filter((file) => file.endsWith('.css'));
+
+/** The `exports` map as written, or `undefined` when the field is absent. */
+export function exportsMap(): Record<string, unknown> | undefined {
+  const map = packageJson().exports;
+  return map && typeof map === 'object' ? (map as Record<string, unknown>) : undefined;
+}
+
+export function exportsMapOrThrow(): Record<string, unknown> {
+  const map = exportsMap();
+  if (!map) {
+    throw new Error(
+      'ts/package.json declares no `exports` map. The map is the contract a ' +
+        'consumer pins; without it every path into the package is public by accident.',
+    );
+  }
+  return map;
+}
+
+export const isStylesheetKey = (key: string): boolean => key.endsWith('.css');
+
+/**
+ * The on-disk targets of one export key's `types` / `import` / `require`
+ * conditions, resolved against `ts/`.
+ */
+export function conditionTargets(key: string): Record<string, string> {
+  const entry = exportsMapOrThrow()[key];
+  if (typeof entry === 'string') return { default: resolve(TS_ROOT, entry) };
+  if (!entry || typeof entry !== 'object') return {};
+  return Object.fromEntries(
+    Object.entries(entry as Record<string, string>)
+      .filter(([, target]) => typeof target === 'string')
+      .map(([condition, target]) => [condition, resolve(TS_ROOT, target)]),
+  );
+}
+
+const RELATIVE_SPECIFIER = /(?:from\s*|require\(\s*|import\s*)['"](\.[^'"]*)['"]/g;
+
+/**
+ * Every byte a consumer loads when it imports `entry`: the entry file plus,
+ * transitively, the relative chunks it pulls in from inside `dist`.
+ *
+ * Reading only the entry file would be a false negative under code splitting —
+ * a bundler is free to move the whole of `sockets` into a shared chunk and
+ * leave the entry a one-line re-export, and an absence assertion over that one
+ * line would be green while the consumer still downloads it.
+ */
+export function reachableText(entry: string): string {
+  const seen = new Set<string>();
+  const parts: string[] = [];
+  const visit = (file: string): void => {
+    if (seen.has(file) || !existsSync(file) || !statSync(file).isFile()) return;
+    seen.add(file);
+    const text = readFileSync(file, 'utf8');
+    parts.push(text);
+    for (const match of text.matchAll(RELATIVE_SPECIFIER)) {
+      const base = resolve(file, '..', match[1]);
+      for (const suffix of ['', '.js', '.mjs', '.cjs', '/index.js', '/index.cjs']) {
+        if (existsSync(base + suffix) && statSync(base + suffix).isFile()) {
+          visit(base + suffix);
+          break;
+        }
+      }
+    }
+  };
+  visit(entry);
+  return parts.join('\n');
+}
+
+export interface PackedFile {
+  path: string;
+}
+
+/** `npm pack --dry-run --json`'s file listing for `ts/`. */
+export function packListing(): string[] {
+  const stdout = execFileSync('npm', ['pack', '--dry-run', '--json', '--ignore-scripts'], {
+    cwd: TS_ROOT,
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const report = JSON.parse(stdout) as Array<{ files?: PackedFile[] }>;
+  return (report[0]?.files ?? []).map((file) => file.path);
+}
