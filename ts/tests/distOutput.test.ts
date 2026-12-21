@@ -117,7 +117,14 @@ describe('every public subpath is consumable from both module systems (AC6)', ()
       if (!existsSync(targets.require) || !existsSync(targets.import)) continue;
       const cjs = readFileSync(targets.require, 'utf8');
       const esm = readFileSync(targets.import, 'utf8');
-      if (!/module\.exports|exports\.[A-Za-z_$]/.test(cjs)) {
+      // `exports.x = …`, `module.exports = …`, and the getter form a bundler
+      // emits for a re-export barrel — `Object.defineProperty(exports, "x",
+      // {get…})` — are all CommonJS. Only the first two were recognised at
+      // first, which called three barrel entries (`./tokens`, `./theme`,
+      // `./controls`) not-CommonJS while `require()` on them worked. The
+      // claim is unchanged: the require target must export through the
+      // CommonJS object, not be the ESM file under a second name.
+      if (!/module\.exports|exports\.[A-Za-z_$]|Object\.defineProperty\(\s*exports/.test(cjs)) {
         wrong.push(`${entry.subpath}: require target has no CommonJS export`);
       }
       if (/^\s*export[\s{*]/m.test(cjs)) {

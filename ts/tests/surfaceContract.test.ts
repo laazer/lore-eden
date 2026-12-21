@@ -81,9 +81,16 @@ describe('surface.ts is the public/internal split (AC2)', () => {
     expect(malformed).toEqual([]);
   });
 
-  it('keeps util and components internal', async () => {
+  it('keeps util internal', async () => {
+    // `components` was the second internal directory when this test was
+    // written, and AC10 dissolves it into `src/controls/` in the same change:
+    // a list naming it would then name a directory that does not exist, which
+    // `classifies no directory that does not exist` above forbids, and AC10's
+    // own `no longer has a src/components directory` makes impossible. One
+    // internal directory is left, and the count still adds up — 19 public
+    // areas plus `util` is the 20 the scan control requires.
     const { PUBLIC_SUBPATHS, INTERNAL_DIRS } = await loadSurface();
-    expect([...INTERNAL_DIRS].sort()).toEqual(['components', 'util']);
+    expect([...INTERNAL_DIRS].sort()).toEqual(['util']);
     expect(PUBLIC_SUBPATHS.map((entry) => entry.dir)).not.toContain('util');
   });
 
@@ -221,8 +228,18 @@ describe('src/components is dissolved into src/controls (AC10)', () => {
   });
 
   it('leaves no importer of components/ behind', () => {
+    // Matched against the specifier of a real `import`/`require`/`from`, not
+    // against any quoted substring in the file. The looser pattern this
+    // started as let `[^'"]*` run across newlines, so a quote above a comment
+    // and a quote below it bracketed the prose between them — it flagged this
+    // file's own docstring, and `tests/menus.test.tsx`, for naming the old
+    // path in a sentence. The assertion is the same: nothing *imports* from
+    // `components/`.
+    const specifier = /(?:from|import|require\(|vi\.mock\()\s*['"]([^'"]+)['"]/g;
     const offenders = scannedFiles().filter((file) =>
-      /['"][^'"]*\/components\/[^'"]*['"]/.test(readFileSync(file, 'utf8')),
+      [...readFileSync(file, 'utf8').matchAll(specifier)].some((match) =>
+        /(^|\/)components\//.test(match[1]),
+      ),
     );
     expect(offenders).toEqual([]);
   });

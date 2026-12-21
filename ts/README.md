@@ -7,6 +7,68 @@ a pane/canvas layout system, and chat.
 cd ts && npm install
 ```
 
+## Public surface
+
+`@lore-eden/ui` is consumed through **subpath exports**, one per area, so that a
+consumer importing the pane system does not also download the chat. The list
+lives in [`src/surface.ts`](src/surface.ts), and the `exports` map in
+`package.json`, this table, and the tests that enforce both are derived from it.
+Adding a directory under `src/` without classifying it there is a test failure.
+
+Each subpath is tiered, and the tier is a statement about what importing it
+costs you:
+
+- a **primitive** takes no data dependency and performs no I/O. It renders,
+  computes or holds state, and you can use it without owning a server.
+- an **adapter** is public, but knows a wire format or an endpoint. It ships
+  because applications want it, not because it is foundational. A test asserts
+  that no primitive's build output reaches an adapter's, so the tier is
+  enforced rather than conventional.
+
+| Subpath | Tier | What it is |
+| --- | --- | --- |
+| `./tokens` | primitive | The token table, and the derived `vars` / `cssProperties` / `cssVar` views. |
+| `./theme` | primitive | `ThemeProvider` and `useTheme` — modes, resolved values, spacing, breakpoints. |
+| `./style` | primitive | The CSS-value layer: colour maths, length and shadow helpers. |
+| `./flex` | primitive | Flex and stack primitives. |
+| `./layout` | primitive | Breakpoints and the window-layout store. |
+| `./panes` | primitive | The pane system: containers, headers, sizing, the pane registry. |
+| `./surfaces` | primitive | The canvas surface the pane system is laid out on. |
+| `./chat` | primitive | Chat primitives: composer, message list, thinking stream. |
+| `./controls` | primitive | Form controls, small display pieces, feedback, tabs. |
+| `./menus` | primitive | Context, overflow and search menus. |
+| `./media` | primitive | File drop zone, gallery, video player. |
+| `./shell` | primitive | App shell: nav rail, status bar, command palette. |
+| `./nav` | primitive | Routing and checkpoint helpers. |
+| `./hooks` | primitive | Small React hooks with no dependency on the rest of the kit. |
+| `./observable` | primitive | A minimal observable, and the React bindings for it. |
+| `./collections` | primitive | Collection helpers used by the list-shaped components. |
+| `./query` | primitive | Async-result state: loading, data, error, as one value. |
+| `./sockets` | adapter | Reconnecting WebSocket and event-stream transport. |
+| `./instances` | adapter | `InstancesPanel` and its fetch client for the instances API router. |
+
+The root `.` is **not** a barrel over the package: it resolves to `./tokens`
+plus `./theme` and nothing else. Every other area is reached by its own
+subpath. `src/util/` is internal — the package's own ids, errors and
+formatting helpers — and has no subpath.
+
+Stylesheets ship beside the JavaScript rather than inside it, so no consumer
+configures a CSS transform. Import `@lore-eden/ui/styles.css` for everything,
+or one `@lore-eden/ui/<area>.css` for an area you use.
+
+```ts
+import { tokens } from '@lore-eden/ui/tokens';
+import { ContainerPane } from '@lore-eden/ui/panes';
+import '@lore-eden/ui/styles.css';
+```
+
+Build the package before running its tests — the build-output tests read
+`dist/` and fail, rather than skip, when it is missing:
+
+```bash
+cd ts && npm run build && npm test
+```
+
 ## Tokens
 
 Every token is defined once, as an entry carrying both its CSS custom-property
