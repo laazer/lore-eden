@@ -52,12 +52,29 @@ sql = [
 service = [
     "structlog>=24.1.0",
 ]
-# The Django MCP transport. FastAPI is a hard dependency of this package and
-# Django deliberately is not: a host that mounts MCP on FastAPI must not be made
-# to install Django to do it. `lore_eden.mcp` imports neither transport eagerly,
-# so the protocol handler needs no web framework at all.
+# Django and no more: the MCP transport (`lore_eden.mcp.django_router`, which is
+# deliberately plain Django and argues the case in its own docstring) and the
+# Django-only half of `lore_eden.django` — fields, models, audit and services.
+# FastAPI is a hard dependency of this package and Django deliberately is not: a
+# host that mounts MCP on FastAPI must not be made to install Django to do it,
+# and `lore_eden.mcp` imports neither transport eagerly.
+#
+# The floor is 5.2 rather than the 4.2 this extra once declared. Not a
+# preference: djangorestframework 3.18 hard-requires `django>=5.2`, and
+# pytest-django dropped 4.2 in 4.13, so `django>=4.2` beside the `django-api`
+# extra below is a pair of declarations that contradict each other and that
+# nothing in CI ever resolves. `test_packaging.py` compares this floor against
+# the installed DRF's own metadata, so the next bump needs no decision.
 django = [
-    "django>=4.2",
+    "django>=5.2",
+]
+# The DRF half of `lore_eden.django`: views, routers and the throttle factory.
+# Written as "the Django extra, plus DRF" rather than restating Django, so a
+# host that asked only for this one still gets both and the two floors cannot
+# drift apart. DRF is not a dependency of anything else in this package.
+django-api = [
+    "lore-eden[django]",
+    "djangorestframework>=3.16",
 ]
 # The Postgres driver, for hosts that run one and for the conformance suite's
 # Postgres pass. SQLite needs nothing: it is in the standard library, which is

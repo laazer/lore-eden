@@ -336,7 +336,11 @@ class TestNoSharedMutableTheClassEnumerationCannotSee:
         found = {relative for relative, _ in _django_package_sources()}
 
         assert found, "no modules found under lore_eden/django/"
-        assert "models.py" in found and "routers.py" in found
+        # Package-relative, as `_package_sources` yields them: the filter these
+        # came through keeps exactly the paths under `django/`, so a bare
+        # `models.py` is a name this set cannot hold and asserting it would make
+        # the floor unreachable rather than strict.
+        assert {"django/models.py", "django/routers.py"} <= found
 
     def test_no_function_in_the_package_defaults_an_argument_to_a_container(self) -> None:
         """AC5, through the spelling the enumeration misses. `{}` in a signature
