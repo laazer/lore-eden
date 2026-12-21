@@ -104,9 +104,33 @@ def framework_imports() -> dict[str, frozenset[str]]:
 
 
 def covering_extras(frameworks: frozenset[str]) -> list[str]:
-    """The extras whose requirements supply every framework a module imports."""
+    """The narrowest extras whose requirements supply every framework a module imports.
+
+    Narrowest, not merely sufficient, and that distinction is load-bearing. The
+    api extra installs everything the django extra installs and DRF besides, so
+    it *supplies* every module in the package — including the ones that need no
+    framework at all, such as the package initialiser, which imports neither
+    eagerly because it follows `lore_eden/mcp/__init__.py`'s PEP 562 pattern.
+    Counted by sufficiency alone, that module is covered by two extras and reads
+    as a split that does not hold; counted by narrowness, it is covered by the
+    one a host can install to reach it, which is what "exactly one" is about.
+
+    An extra whose requirements are a strict superset of another supplying
+    extra's covers the module by inheriting that extra, which is not a second
+    answer to the question.
+    """
     needed = {canonicalize_name(FRAMEWORK_DISTRIBUTIONS[name]) for name in frameworks}
-    return [extra for extra in (DJANGO_EXTRA, DJANGO_API_EXTRA) if needed <= set(requirements(extra))]
+    supplying = [
+        extra for extra in (DJANGO_EXTRA, DJANGO_API_EXTRA) if needed <= set(requirements(extra))
+    ]
+    return [
+        extra
+        for extra in supplying
+        if not any(
+            other != extra and set(requirements(other)) < set(requirements(extra))
+            for other in supplying
+        )
+    ]
 
 
 class TestTheLicenceIsRealRatherThanDeclared:
@@ -205,6 +229,25 @@ class TestTheDjangoExtrasSplitAlongWhatTheyActuallyNeed:
         }
 
         assert uncovered == {}
+
+    def test_a_framework_free_module_is_covered_by_the_narrower_extra(self) -> None:
+        """AC4's `exactly one`, at the case that decides what the rule means.
+
+        The package initialiser imports neither framework eagerly — that is what
+        `test_django_import_boundary.py` requires of it, and the house pattern
+        `lore_eden/mcp/__init__.py` sets. Read as "which extras supply what it
+        needs", the answer is both, and "exactly one" would force a gratuitous
+        eager import into the initialiser to get green. Read as "which is the
+        narrowest extra that reaches it", the answer is the Django-only one.
+        """
+        assert covering_extras(frozenset()) == [DJANGO_EXTRA]
+
+    def test_the_coverage_rule_still_separates_the_two_halves(self) -> None:
+        """The control. A rule that answered `[DJANGO_EXTRA]` for everything
+        would satisfy the case above and every case in the test below it."""
+        assert covering_extras(frozenset({"django"})) == [DJANGO_EXTRA]
+        assert covering_extras(frozenset({"rest_framework"})) == [DJANGO_API_EXTRA]
+        assert covering_extras(frozenset({"django", "rest_framework"})) == [DJANGO_API_EXTRA]
 
     def test_the_drf_bound_modules_are_the_ones_the_api_extra_names(self) -> None:
         """The positive half: `views`, `routers` and `security` are DRF and the
