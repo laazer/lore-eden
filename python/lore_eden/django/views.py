@@ -155,9 +155,19 @@ class CommonMetadataWriterViewSet(CommonMetadataViewSet):
         return Response(created.serialize(), status=status.HTTP_201_CREATED)
 
     def update_object(self, request: Request, pk: int | str) -> Response:
-        """204 when a row changed, 404 when there was none to change."""
+        """204 when a row changed, 404 when there was none to change.
+
+        400 when the body names no field to write: the service refuses that
+        rather than reporting zero rows changed, because zero is how it says
+        there is no such row, and a request that asked for nothing is the
+        client's mistake rather than a missing row.
+        """
         body: dict[str, Any] = dict(request.data or {})
-        if self.get_service().update_object(pk, **body) == 0:
+        try:
+            changed = self.get_service().update_object(pk, **body)
+        except ValueError as error:
+            return _detail(str(error), status.HTTP_400_BAD_REQUEST)
+        if changed == 0:
             return _detail(f"no such object: {pk}", status.HTTP_404_NOT_FOUND)
         return Response(status=status.HTTP_204_NO_CONTENT)
 

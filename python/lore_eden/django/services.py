@@ -44,6 +44,7 @@ from typing import Any, Generic, TypeVar
 
 from django.core.exceptions import ImproperlyConfigured
 from django.db import models
+from django.utils import timezone
 
 from lore_eden.django.models import CommonMetadata
 
@@ -228,11 +229,50 @@ class CommonMetadataService(Generic[T]):
     def update_object(self, obj_id: int | str, **kwargs) -> int:
         """Update one row by primary key, returning how many rows changed.
 
-        Zero means there was no such row, which is what the view layer turns
-        into a 404. ``id`` is dropped from ``kwargs``: a payload echoing the key
-        back is ordinary, and repointing a row's primary key is not an update.
+        Zero means there was no such row, and nothing else — which is what the
+        view layer turns into a 404. ``id`` is dropped from ``kwargs``: a payload
+        echoing the key back is ordinary, and repointing a row's primary key is
+        not an update.
+
+        ``updated_at`` is stamped here rather than left to the column's
+        ``auto_now``. ``auto_now`` lives in ``DateTimeField.pre_save``, and
+        ``pre_save`` runs only for a write that instantiates the row; an UPDATE
+        compiled from a queryset never does, so the upstream copy of this method
+        wrote the caller's fields and left ``updated_at`` reading from before the
+        modification it describes — under a service whose own
+        ``DEFAULT_SORT_FIELD`` *is* ``updated_at``, so the changed row does not
+        even sort as changed. The value written is ``timezone.now()``, which is
+        what ``auto_now`` would have written, taken inside this call.
+
+        A caller that names ``updated_at`` itself keeps it: a migration replaying
+        history, or a sync carrying the source system's modification time, is
+        telling this service something it cannot derive, and overwriting it would
+        be the same defect in the other direction.
+
+        Loading the row and calling ``save()`` would stamp the column too, and is
+        not what this does. A ``save()`` writes columns the caller never named —
+        resetting any the loaded instance has stale — and, on a model whose
+        primary key the caller supplies rather than the database, an id matching
+        no row is an INSERT rather than the zero the 404 depends on. One UPDATE
+        statement has neither failure mode and needs no SELECT before it.
+
+        Raises:
+            ValueError: ``kwargs`` names no field to write.
+                ``QuerySet.update()`` with no values compiles to no statement and
+                reports zero rows changed, which would make ``0`` mean both "no
+                such row" and "nothing was asked", and answer 404 for a row
+                sitting in the table. Refusing keeps the count the view layer
+                reads unambiguous.
         """
         kwargs.pop("id", None)
+        if not kwargs:
+            raise ValueError(
+                f"update_object({obj_id!r}) names no field to write: pass the "
+                "fields to change. An update with no fields cannot be reported "
+                "as rows changed, because 0 is how this method says there is no "
+                "such row."
+            )
+        kwargs.setdefault("updated_at", timezone.now())
         return self.writer().filter(pk=obj_id).update(**kwargs)
 
     def delete_object(self, obj_id: int | str) -> int:
