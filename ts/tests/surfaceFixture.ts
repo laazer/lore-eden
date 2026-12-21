@@ -108,6 +108,18 @@ export const packageJson = memo((): Record<string, unknown> => JSON.parse(packag
 
 export const readmeText = memo((): string => readFileSync(join(TS_ROOT, 'README.md'), 'utf8'));
 
+/** `ts/tsup.config.ts` as written. The build's settings are read, not trusted. */
+export const tsupConfigText = memo((): string => {
+  const file = join(TS_ROOT, 'tsup.config.ts');
+  if (!existsSync(file)) {
+    throw new Error(
+      'ts/tsup.config.ts does not exist. The build configuration is what AC12 ' +
+        'pins: its sourcemap setting must be a recorded decision, not a default.',
+    );
+  }
+  return readFileSync(file, 'utf8');
+});
+
 function newestMtime(files: string[]): number {
   return files.reduce((newest, file) => Math.max(newest, statSync(file).mtimeMs), 0);
 }
@@ -144,6 +156,32 @@ export const distJavaScript = (): string[] =>
   distFiles().filter((file) => /\.(js|mjs|cjs)$/.test(file));
 
 export const distStylesheets = (): string[] => distFiles().filter((file) => file.endsWith('.css'));
+
+/** Every sourcemap the build emitted, `.js.map`, `.cjs.map` and `.css.map` alike. */
+export const distSourcemaps = (): string[] => distFiles().filter((file) => file.endsWith('.map'));
+
+/**
+ * Does this sourcemap carry the source it maps, verbatim?
+ *
+ * The question AC12 pins. A map's `sources` are paths, and a tarball that
+ * ships only paths discloses nothing a consumer cannot already see; a map with
+ * `sourcesContent` carries the annotated source itself, inside the archive.
+ *
+ * A map that cannot be parsed is reported as carrying content rather than as
+ * carrying none: the honest answer to "is anything disclosed here" when the
+ * file is unreadable is not "no".
+ */
+export function carriesSourcesContent(file: string): boolean {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, 'utf8'));
+  } catch {
+    return true;
+  }
+  const content = (parsed as { sourcesContent?: unknown }).sourcesContent;
+  if (!Array.isArray(content)) return false;
+  return content.some((entry) => typeof entry === 'string' && entry.length > 0);
+}
 
 /**
  * The areas whose stylesheet the build actually emits, sorted, aggregate excluded.

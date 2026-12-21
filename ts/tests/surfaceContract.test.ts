@@ -282,16 +282,17 @@ function testFiles(): string[] {
   return existsSync(dir) ? readdirSync(dir).map((entry) => join(dir, entry)) : [];
 }
 
-describe('the README table cannot drift from the contract (AC11)', () => {
-  const section = (): string => {
-    const text = readmeText();
-    const start = text.search(/^##+\s+Public surface\s*$/m);
-    if (start < 0) return '';
-    const rest = text.slice(start + 1);
-    const end = rest.search(/^##\s+/m);
-    return end < 0 ? rest : rest.slice(0, end);
-  };
+/** `ts/README.md`'s "Public surface" section, or `''` when the heading is gone. */
+const section = (): string => {
+  const text = readmeText();
+  const start = text.search(/^##+\s+Public surface\s*$/m);
+  if (start < 0) return '';
+  const rest = text.slice(start + 1);
+  const end = rest.search(/^##\s+/m);
+  return end < 0 ? rest : rest.slice(0, end);
+};
 
+describe('the README table cannot drift from the contract (AC11)', () => {
   /** `| \`./panes\` | primitive | … |` → `{subpath: './panes', tier: 'primitive'}`. */
   const rows = (): Array<{ subpath: string; tier: string }> =>
     section()
@@ -411,5 +412,46 @@ describe("the README's own examples resolve against the map (AC11)", () => {
         .map((name) => `README.md:${line} imports ${name} from the root`),
     );
     expect(unexported).toEqual([]);
+  });
+});
+
+/**
+ * The section states what a consumer receives, not only which subpaths exist (S8).
+ *
+ * The third obligation S8 put on the sourcemap decision: the tarball's
+ * contents must not be something a consumer unpacks it to learn. A consumer
+ * reading this section should be able to say, before installing, that they get
+ * ESM, CommonJS, declarations and stylesheets — and no sourcemaps.
+ */
+describe('the README says what the tarball ships (S8)', () => {
+  it('control: the Public surface section is found and is more than a heading', () => {
+    // Every "the section says X" assertion below is a claim about this text.
+    expect(section()).not.toBe('');
+    expect(section().split('\n').length).toBeGreaterThanOrEqual(20);
+  });
+
+  it('names what a consumer receives beyond the emitted JavaScript', () => {
+    // Weakness this exposes: a section that lists 19 subpaths and a tier rule
+    // reads as complete while saying nothing about the artifact's shape, so
+    // "does it ship types?" and "can I debug it?" are answered by unpacking.
+    const text = section().toLowerCase();
+    const missing = [
+      ['declarations', /\.d\.ts|declaration|types/.test(text)],
+      ['CommonJS as well as ESM', /commonjs|\.cjs/.test(text)],
+      ['stylesheets', /stylesheet|\.css/.test(text)],
+    ]
+      .filter(([, present]) => !present)
+      .map(([what]) => what);
+    expect(missing, 'the Public surface section states what the tarball carries').toEqual([]);
+  });
+
+  it('states that no sourcemap ships, and why that is a decision', () => {
+    // Pinned to the answer S8 gave, like the packaging test: prose saying
+    // "sourcemaps are included" would be wrong against `sourcemap: false`, and
+    // prose saying nothing leaves the disclosure question unanswered where the
+    // consumer looks for it.
+    const text = section().toLowerCase();
+    expect(text, 'the Public surface section mentions sourcemaps').toMatch(/source\s?map/);
+    expect(text, 'and says they are not shipped').toMatch(/\bno\b|\bnot\b|without/);
   });
 });
