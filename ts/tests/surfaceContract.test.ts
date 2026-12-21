@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
   SRC,
-  areasWithStylesheets,
+  emittedStylesheetAreas,
   exportsMap,
   exportsMapOrThrow,
   isStylesheetKey,
@@ -17,7 +17,12 @@ import {
 } from './surfaceFixture';
 
 /**
- * The export boundary of `@lore-eden/ui`, checked without a build.
+ * The export boundary of `@lore-eden/ui`, checked against the manifest.
+ *
+ * Only the `.css` half of AC1's key set needs the build: which areas ship a
+ * stylesheet is a property of the emitted output, not of `src` (see
+ * `emittedStylesheetAreas`). That half fails naming `npm run build` when
+ * `ts/dist` is absent or stale — it never skips.
  *
  * AC1  the export map's keys, and `types` before every runtime condition
  * AC2  surface.ts classifies every directory exactly once
@@ -39,7 +44,10 @@ async function expectedExportKeys(): Promise<string[]> {
     '.',
     ...PUBLIC_SUBPATHS.map((entry) => entry.subpath),
     './styles.css',
-    ...areasWithStylesheets().map((area) => `./${area}.css`),
+    // Derived from the emitted stylesheets, never from a scan of `src`: the
+    // map was written from that scan and so was this expectation, so the two
+    // agreed with each other and both missed `./surfaces.css`.
+    ...emittedStylesheetAreas().map((area) => `./${area}.css`),
   ].sort();
 }
 
@@ -113,9 +121,10 @@ describe('the export map (AC1)', () => {
     expect(Object.keys(map ?? {}).length).toBeGreaterThanOrEqual(20);
   });
 
-  it('control: at least one src area ships a stylesheet', () => {
-    // The per-area `.css` half of the key set is derived from this scan.
-    expect(areasWithStylesheets().length).toBeGreaterThanOrEqual(1);
+  it('control: the build emits at least one per-area stylesheet', () => {
+    // The per-area `.css` half of the key set is derived from this scan; an
+    // empty one would make the key-set equality below green for nothing.
+    expect(emittedStylesheetAreas().length).toBeGreaterThanOrEqual(1);
   });
 
   it('declares exactly the public subpaths, the root, the aggregate and one key per area with CSS', async () => {

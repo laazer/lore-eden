@@ -182,6 +182,29 @@ describe('CSS leaves the JavaScript (AC5)', () => {
     expect(missing).toEqual([]);
   });
 
+  it('declares an export key for every stylesheet the build emits', () => {
+    // AC1 asks for "one `./<area>.css` per area that ships CSS". Which areas
+    // ship CSS is a fact about `dist`, not about `src`: an area whose own
+    // directory holds no `.css` file still emits one when it imports a
+    // stylesheet from another area, and `src/surfaces/` does exactly that —
+    // it pulls `src/panes/paneChrome.css` through ContainerPane, so the build
+    // emits `dist/surfaces.css`. The key set derived from a `src` scan misses
+    // it, and the file then ships in the tarball, is named in the generated
+    // aggregate, and resolves to ERR_PACKAGE_PATH_NOT_EXPORTED for the
+    // consumer who asks for it by name.
+    const emitted = distStylesheets()
+      .map((file) => basename(file))
+      .filter((name) => name !== 'styles.css');
+    // Control: an empty scan would make the containment below vacuously true.
+    expect(emitted.length).toBeGreaterThanOrEqual(1);
+    const declared = Object.keys(exportsMapOrThrow()).filter((key) => key.endsWith('.css'));
+    const unexported = emitted
+      .map((name) => `./${name}`)
+      .filter((key) => !declared.includes(key))
+      .sort();
+    expect(unexported).toEqual([]);
+  });
+
   it('generates dist/styles.css from exactly the emitted stylesheets', () => {
     // Equality, not containment. Containment passes on a hand-written
     // @import list that still names a stylesheet the build stopped emitting —

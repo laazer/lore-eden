@@ -114,7 +114,8 @@
     "./media.css": "./dist/media.css",
     "./menus.css": "./dist/menus.css",
     "./panes.css": "./dist/panes.css",
-    "./shell.css": "./dist/shell.css"
+    "./shell.css": "./dist/shell.css",
+    "./surfaces.css": "./dist/surfaces.css"
   },
   "files": [
     "dist"

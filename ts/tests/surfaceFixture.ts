@@ -11,7 +11,7 @@
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 export const TS_ROOT = resolve(__dirname, '..');
@@ -144,6 +144,30 @@ export const distJavaScript = (): string[] =>
   distFiles().filter((file) => /\.(js|mjs|cjs)$/.test(file));
 
 export const distStylesheets = (): string[] => distFiles().filter((file) => file.endsWith('.css'));
+
+/**
+ * The areas whose stylesheet the build actually emits, sorted, aggregate excluded.
+ *
+ * Which areas ship CSS is a fact about `dist`, not about `src`. A
+ * CSS-extracting bundler follows the import graph, so an area emits a
+ * stylesheet whenever anything it *reaches* has one, not only when it owns
+ * one: `src/surfaces/` holds no `.css` file and still emits
+ * `dist/surfaces.css`, because `CanvasItemView.tsx` pulls
+ * `src/panes/paneChrome.css` in through `ContainerPane`.
+ *
+ * The export map's `.css` keys were first derived from
+ * `areasWithStylesheets()` — a scan of `src` — and so was the test that
+ * checked them, which made the map and its test two copies of one wrong
+ * premise agreeing with each other while `./surfaces.css` went undeclared and
+ * resolved to ERR_PACKAGE_PATH_NOT_EXPORTED for the consumer who asked for the
+ * stylesheet the generated aggregate names. Derive from the output.
+ */
+export const emittedStylesheetAreas = memo((): string[] =>
+  distStylesheets()
+    .map((file) => basename(file, '.css'))
+    .filter((name) => name !== 'styles')
+    .sort(),
+);
 
 /** The `exports` map as written, or `undefined` when the field is absent. */
 export function exportsMap(): Record<string, unknown> | undefined {
