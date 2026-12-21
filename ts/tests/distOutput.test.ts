@@ -150,6 +150,74 @@ describe('every public subpath is consumable from both module systems (AC6)', ()
     }
     expect(wrong).toEqual([]);
   });
+
+  /**
+   * The declaration a consumer resolves for `subpath` under one runtime
+   * condition, walked the way TypeScript walks a conditions object: keys in
+   * their written order, `types` and the named runtime condition both
+   * matching, `default` matching last, and a nested object walked the same
+   * way. A flat `types` sitting first therefore answers for `require` as
+   * well as for `import`.
+   */
+  const resolvedTypes = (subpath: string, runtime: 'import' | 'require'): string | undefined => {
+    const matches = ['types', runtime, 'default'];
+    const walk = (entry: unknown): string | undefined => {
+      if (typeof entry === 'string') return entry;
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return undefined;
+      for (const [key, value] of Object.entries(entry as Record<string, unknown>)) {
+        if (!matches.includes(key)) continue;
+        const hit = walk(value);
+        if (hit) return hit;
+      }
+      return undefined;
+    };
+    return walk(exportsMapOrThrow()[subpath]);
+  };
+
+  it('control: the build emits a CommonJS declaration beside every ESM one', async () => {
+    // The assertion below says the map must name these files. If the build
+    // did not emit them it would be asking for something that does not exist,
+    // and the failure would belong to tsup rather than to the export map.
+    const { PUBLIC_SUBPATHS } = await loadSurface();
+    expect(PUBLIC_SUBPATHS.length).toBeGreaterThanOrEqual(15);
+    const absent = PUBLIC_SUBPATHS.filter(
+      (entry) => !existsSync(join(DIST, `${entry.dir}.d.cts`)),
+    ).map((entry) => entry.subpath);
+    expect(absent).toEqual([]);
+  });
+
+  it('control: the condition walker resolves the import condition to a declaration', async () => {
+    // Without this, "require resolves to the wrong declaration" could be a
+    // statement about a walker that resolves nothing at all.
+    const { PUBLIC_SUBPATHS } = await loadSurface();
+    const unresolved = PUBLIC_SUBPATHS.filter(
+      (entry) => !resolvedTypes(entry.subpath, 'import')?.endsWith('.d.ts'),
+    ).map((entry) => entry.subpath);
+    expect(unresolved).toEqual([]);
+  });
+
+  it('resolves a CommonJS declaration for the require condition, not the ESM .d.ts', async () => {
+    // `"type": "module"` makes every `.d.ts` in this package an ES-module
+    // declaration. A flat `types` key is the first matching condition for
+    // `require` as well as for `import`, so a TypeScript consumer on
+    // `module: node16` with CommonJS output resolves the ESM declaration and
+    // gets TS1479 — "the referenced file is an ECMAScript module and cannot
+    // be imported with 'require'" — on every subpath, measured against an
+    // installed tarball. Jest's default runtime is CommonJS, which is the
+    // consumer AC6 names, so the `.d.cts` the build already emits for each
+    // entry has to be what the `require` condition resolves to.
+    const { PUBLIC_SUBPATHS } = await loadSurface();
+    const wrong: string[] = [];
+    for (const entry of PUBLIC_SUBPATHS) {
+      const target = resolvedTypes(entry.subpath, 'require');
+      if (!target) {
+        wrong.push(`${entry.subpath}: the require condition resolves to no declaration`);
+      } else if (!target.endsWith('.d.cts')) {
+        wrong.push(`${entry.subpath}: require resolves types to ${target}`);
+      }
+    }
+    expect(wrong).toEqual([]);
+  });
 });
 
 describe('CSS leaves the JavaScript (AC5)', () => {

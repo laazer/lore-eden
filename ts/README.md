@@ -60,9 +60,13 @@ or one `@lore-eden/ui/<area>.css` for an area you use.
 
 Every subpath above is published three ways, so neither a bundler nor Jest's
 default CommonJS runtime needs configuring for it: `dist/<area>.js` (ESM),
-`dist/<area>.cjs` (CommonJS) and `dist/<area>.d.ts` (TypeScript declarations,
-listed before the runtime conditions in the `exports` map so a consumer's
-`moduleResolution: bundler` finds them). Areas whose components import a
+`dist/<area>.cjs` (CommonJS) and TypeScript declarations for both — `.d.ts`
+for `import` and `.d.cts` for `require`, nested under a `types` condition that
+precedes both runtime conditions in the `exports` map. The two declarations are
+not a formality: `"type": "module"` makes a `.d.ts` here an ES-module
+declaration, so a consumer compiling with `module: node16` and CommonJS output
+needs the `.d.cts` or it cannot `require` the package at all. Areas whose
+components import a
 stylesheet also publish `dist/<area>.css`, and `dist/styles.css` aggregates
 every one of them. The tarball carries `dist/` and nothing else: no
 TypeScript source, and nothing under `src/`.

@@ -8,102 +8,162 @@
   "types": "./dist/index.d.ts",
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
+      "types": {
+        "import": "./dist/index.d.ts",
+        "require": "./dist/index.d.cts"
+      },
       "import": "./dist/index.js",
       "require": "./dist/index.cjs"
     },
     "./tokens": {
-      "types": "./dist/tokens.d.ts",
+      "types": {
+        "import": "./dist/tokens.d.ts",
+        "require": "./dist/tokens.d.cts"
+      },
       "import": "./dist/tokens.js",
       "require": "./dist/tokens.cjs"
     },
     "./theme": {
-      "types": "./dist/theme.d.ts",
+      "types": {
+        "import": "./dist/theme.d.ts",
+        "require": "./dist/theme.d.cts"
+      },
       "import": "./dist/theme.js",
       "require": "./dist/theme.cjs"
     },
     "./style": {
-      "types": "./dist/style.d.ts",
+      "types": {
+        "import": "./dist/style.d.ts",
+        "require": "./dist/style.d.cts"
+      },
       "import": "./dist/style.js",
       "require": "./dist/style.cjs"
     },
     "./flex": {
-      "types": "./dist/flex.d.ts",
+      "types": {
+        "import": "./dist/flex.d.ts",
+        "require": "./dist/flex.d.cts"
+      },
       "import": "./dist/flex.js",
       "require": "./dist/flex.cjs"
     },
     "./layout": {
-      "types": "./dist/layout.d.ts",
+      "types": {
+        "import": "./dist/layout.d.ts",
+        "require": "./dist/layout.d.cts"
+      },
       "import": "./dist/layout.js",
       "require": "./dist/layout.cjs"
     },
     "./panes": {
-      "types": "./dist/panes.d.ts",
+      "types": {
+        "import": "./dist/panes.d.ts",
+        "require": "./dist/panes.d.cts"
+      },
       "import": "./dist/panes.js",
       "require": "./dist/panes.cjs"
     },
     "./surfaces": {
-      "types": "./dist/surfaces.d.ts",
+      "types": {
+        "import": "./dist/surfaces.d.ts",
+        "require": "./dist/surfaces.d.cts"
+      },
       "import": "./dist/surfaces.js",
       "require": "./dist/surfaces.cjs"
     },
     "./chat": {
-      "types": "./dist/chat.d.ts",
+      "types": {
+        "import": "./dist/chat.d.ts",
+        "require": "./dist/chat.d.cts"
+      },
       "import": "./dist/chat.js",
       "require": "./dist/chat.cjs"
     },
     "./controls": {
-      "types": "./dist/controls.d.ts",
+      "types": {
+        "import": "./dist/controls.d.ts",
+        "require": "./dist/controls.d.cts"
+      },
       "import": "./dist/controls.js",
       "require": "./dist/controls.cjs"
     },
     "./menus": {
-      "types": "./dist/menus.d.ts",
+      "types": {
+        "import": "./dist/menus.d.ts",
+        "require": "./dist/menus.d.cts"
+      },
       "import": "./dist/menus.js",
       "require": "./dist/menus.cjs"
     },
     "./media": {
-      "types": "./dist/media.d.ts",
+      "types": {
+        "import": "./dist/media.d.ts",
+        "require": "./dist/media.d.cts"
+      },
       "import": "./dist/media.js",
       "require": "./dist/media.cjs"
     },
     "./shell": {
-      "types": "./dist/shell.d.ts",
+      "types": {
+        "import": "./dist/shell.d.ts",
+        "require": "./dist/shell.d.cts"
+      },
       "import": "./dist/shell.js",
       "require": "./dist/shell.cjs"
     },
     "./nav": {
-      "types": "./dist/nav.d.ts",
+      "types": {
+        "import": "./dist/nav.d.ts",
+        "require": "./dist/nav.d.cts"
+      },
       "import": "./dist/nav.js",
       "require": "./dist/nav.cjs"
     },
     "./hooks": {
-      "types": "./dist/hooks.d.ts",
+      "types": {
+        "import": "./dist/hooks.d.ts",
+        "require": "./dist/hooks.d.cts"
+      },
       "import": "./dist/hooks.js",
       "require": "./dist/hooks.cjs"
     },
     "./observable": {
-      "types": "./dist/observable.d.ts",
+      "types": {
+        "import": "./dist/observable.d.ts",
+        "require": "./dist/observable.d.cts"
+      },
       "import": "./dist/observable.js",
       "require": "./dist/observable.cjs"
     },
     "./collections": {
-      "types": "./dist/collections.d.ts",
+      "types": {
+        "import": "./dist/collections.d.ts",
+        "require": "./dist/collections.d.cts"
+      },
       "import": "./dist/collections.js",
       "require": "./dist/collections.cjs"
     },
     "./query": {
-      "types": "./dist/query.d.ts",
+      "types": {
+        "import": "./dist/query.d.ts",
+        "require": "./dist/query.d.cts"
+      },
       "import": "./dist/query.js",
       "require": "./dist/query.cjs"
     },
     "./sockets": {
-      "types": "./dist/sockets.d.ts",
+      "types": {
+        "import": "./dist/sockets.d.ts",
+        "require": "./dist/sockets.d.cts"
+      },
       "import": "./dist/sockets.js",
       "require": "./dist/sockets.cjs"
     },
     "./instances": {
-      "types": "./dist/instances.d.ts",
+      "types": {
+        "import": "./dist/instances.d.ts",
+        "require": "./dist/instances.d.cts"
+      },
       "import": "./dist/instances.js",
       "require": "./dist/instances.cjs"
     },

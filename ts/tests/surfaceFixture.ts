@@ -227,18 +227,55 @@ export function exportsMapOrThrow(): Record<string, unknown> {
 export const isStylesheetKey = (key: string): boolean => key.endsWith('.css');
 
 /**
+ * The first target a resolver reaches when the conditions it offers are
+ * `matches`, walked the way Node and TypeScript walk a conditions object:
+ * keys in their written order, `default` always matching, and a nested
+ * object walked the same way rather than skipped.
+ *
+ * The nesting is not hypothetical. `types` written as one flat string is the
+ * first matching condition for `require` as well as for `import`, and
+ * `"type": "module"` makes every `.d.ts` here an ES-module declaration — so a
+ * CommonJS TypeScript consumer resolved the ESM declaration and got TS1479 on
+ * all 19 subpaths while the 26 `.d.cts` files the build emits sat
+ * unreferenced. The map now nests `types` per runtime, and a walker that
+ * dropped every non-string value would read nothing out of it.
+ */
+function matchCondition(entry: unknown, matches: string[]): string | undefined {
+  if (typeof entry === 'string') return entry;
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return undefined;
+  for (const [condition, target] of Object.entries(entry as Record<string, unknown>)) {
+    if (condition !== 'default' && !matches.includes(condition)) continue;
+    const hit = matchCondition(target, matches);
+    if (hit !== undefined) return hit;
+  }
+  return undefined;
+}
+
+/**
  * The on-disk targets of one export key's `types` / `import` / `require`
  * conditions, resolved against `ts/`.
+ *
+ * `types` is the declaration an ESM consumer resolves and `requireTypes` the
+ * one a CommonJS consumer resolves — two answers where the flat shape had
+ * one, because that is what the map now distinguishes. Callers asking "does
+ * this subpath ship a declaration at all" keep reading `types` unchanged.
  */
 export function conditionTargets(key: string): Record<string, string> {
   const entry = exportsMapOrThrow()[key];
+  if (entry === undefined) return {};
   if (typeof entry === 'string') return { default: resolve(TS_ROOT, entry) };
-  if (!entry || typeof entry !== 'object') return {};
-  return Object.fromEntries(
-    Object.entries(entry as Record<string, string>)
-      .filter(([, target]) => typeof target === 'string')
-      .map(([condition, target]) => [condition, resolve(TS_ROOT, target)]),
-  );
+  const targets: Record<string, string> = {};
+  for (const [name, matches] of [
+    ['types', ['types', 'import']],
+    ['requireTypes', ['types', 'require']],
+    ['import', ['import']],
+    ['require', ['require']],
+    ['default', ['default']],
+  ] as Array<[string, string[]]>) {
+    const target = matchCondition(entry, matches);
+    if (target !== undefined) targets[name] = resolve(TS_ROOT, target);
+  }
+  return targets;
 }
 
 const RELATIVE_SPECIFIER = /(?:from\s*|require\(\s*|import\s*)['"](\.[^'"]*)['"]/g;

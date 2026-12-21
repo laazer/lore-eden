@@ -45,7 +45,7 @@ cat > "$CONSUMER/package.json" <<'JSON'
 }
 JSON
 npm install --prefix "$CONSUMER" --no-audit --no-fund --silent \
-  "$TARBALL" react@^19 react-dom@^19
+  "$TARBALL" react@^19 react-dom@^19 typescript@^5.7 @types/react@^19 @types/react-dom@^19
 
 INSTALLED="$CONSUMER/node_modules/@lore-eden/ui"
 
@@ -105,5 +105,54 @@ require.resolve('@lore-eden/ui/styles.css');
 console.log('cjs ok');
 JS
 node "$CONSUMER/cjs-check.cjs"
+
+# Requiring a subpath at runtime and compiling against it are different
+# questions, and only the second one sees the `types` condition. With
+# `"type": "module"` every `.d.ts` here is an ES-module declaration, so a flat
+# `types` key — which matches `require` as well as `import` — resolved the ESM
+# declaration for a CommonJS consumer and produced TS1479 on every subpath,
+# while `require()` on the same subpath worked. Jest's default runtime is
+# CommonJS, so this is the consumer AC7 names. The subpaths are read out of
+# the installed manifest rather than listed, so one added later is covered.
+echo "consumer-smoke: typechecking a CommonJS consumer under module: node16"
+cat > "$CONSUMER/tsconfig.json" <<'JSON'
+{
+  "compilerOptions": {
+    "module": "node16",
+    "moduleResolution": "node16",
+    "target": "es2022",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "files": ["cjs-types.cts"]
+}
+JSON
+cat > "$CONSUMER/write-cjs-types.mjs" <<'JS'
+import { readFileSync, writeFileSync } from 'node:fs';
+
+const dir = process.argv[2];
+const manifest = `${dir}/node_modules/@lore-eden/ui/package.json`;
+const map = JSON.parse(readFileSync(manifest, 'utf8')).exports;
+const subpaths = Object.keys(map).filter((key) => !key.endsWith('.css'));
+
+// The control for the typecheck below: a file with no imports in it compiles
+// clean, so "tsc found nothing wrong" would be the same answer as "there was
+// nothing to check".
+if (subpaths.length < 15) {
+  throw new Error(`only ${subpaths.length} JavaScript subpaths to typecheck`);
+}
+
+const lines = subpaths.flatMap((key, index) => {
+  const spec = key === '.' ? '@lore-eden/ui' : `@lore-eden/ui${key.slice(1)}`;
+  return [`import mod${index} = require('${spec}');`, `void mod${index};`];
+});
+writeFileSync(`${dir}/cjs-types.cts`, `${lines.join('\n')}\n`);
+console.log(`consumer-smoke: typechecking ${subpaths.length} subpaths`);
+JS
+node "$CONSUMER/write-cjs-types.mjs" "$CONSUMER"
+"$CONSUMER/node_modules/.bin/tsc" --project "$CONSUMER/tsconfig.json"
+echo "tsc ok"
 
 echo "consumer-smoke: ok"
