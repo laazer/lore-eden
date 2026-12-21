@@ -257,7 +257,9 @@ Tokens are defined once and derived into the views callers need, so a
 component references a token rather than freezing its value:
 
 ```tsx
-import { ThemeProvider, vars, useScreenSize, useRegion } from '@lore-eden/ui';
+import { ThemeProvider } from '@lore-eden/ui/theme';
+import { vars } from '@lore-eden/ui/tokens';
+import { useScreenSize, useRegion } from '@lore-eden/ui/flex';
 
 <ThemeProvider mode="light">
   <div style={{ color: vars.accent }}>…</div>

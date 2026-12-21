@@ -173,7 +173,8 @@ rather than a stored pixel count. **A free canvas** — items placed anywhere, w
 pan, zoom, and a z-order.
 
 ```tsx
-import { FlexGridSurface, CanvasSurface, readGridTree } from '@lore-eden/ui';
+import { FlexGridSurface, CanvasSurface } from '@lore-eden/ui/surfaces';
+import { readGridTree } from '@lore-eden/ui/layout';
 
 <FlexGridSurface
   tree={readGridTree(layout)}
@@ -433,7 +434,7 @@ compute with: lengths that know their unit, rectangles, structured border props,
 anchoring, and colour.
 
 ```ts
-import { styleUnit, makeBorderStyles, EasyColor, marginFromAnchor } from '@lore-eden/ui';
+import { styleUnit, makeBorderStyles, EasyColor, marginFromAnchor } from '@lore-eden/ui/style';
 
 styleUnit('10%').mult(3).asString;              // '30%'
 styleUnit('10px').plusU(styleUnit('5%'));       // throws UnitMismatchError
@@ -608,7 +609,7 @@ Buttons, inputs, a select, a switch, a checkbox, a field wrapper, tags, keycaps,
 status dots, skeletons, a spinner, a toast and a colour picker.
 
 ```tsx
-import { Field, TextInput, Button, Toast } from '@lore-eden/ui';
+import { Field, TextInput, Button, Toast } from '@lore-eden/ui/controls';
 
 <Field label="Email" error={problem}>
   <TextInput />
@@ -687,7 +688,7 @@ A hex field, a swatch, a gradient direction selector, and a picker that puts
 them together. From blobert's asset editor.
 
 ```tsx
-import { ColorPicker, type ColorPickerValue } from '@lore-eden/ui';
+import { ColorPicker, type ColorPickerValue } from '@lore-eden/ui/controls';
 
 const [fill, setFill] = useState<ColorPickerValue>({ type: 'single', color: '34d77f' });
 <ColorPicker label="Fill" value={fill} onChange={setFill} />

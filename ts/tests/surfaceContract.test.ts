@@ -338,3 +338,78 @@ describe('the README table cannot drift from the contract (AC11)', () => {
     expect(documented).toEqual(declared);
   });
 });
+
+describe("the README's own examples resolve against the map (AC11)", () => {
+  /**
+   * Every `import { … } from '@lore-eden/ui'` in the README, with the symbols
+   * it names and the line it sits on.
+   *
+   * The table above is derived from `PUBLIC_SUBPATHS` and so cannot drift.
+   * The code samples underneath it are hand-written and are the half a reader
+   * actually copies, so they are the half that drifts — and a sample that
+   * imports from the bare root a symbol the root does not export is prose
+   * contradicting the contract in the same file that documents it.
+   */
+  const rootImports = (): Array<{ names: string[]; line: number }> => {
+    const lines = readmeText().split('\n');
+    const found: Array<{ names: string[]; line: number }> = [];
+    lines.forEach((text, index) => {
+      const match = text.match(/^import\s*\{([^}]*)\}\s*from\s*'@lore-eden\/ui'\s*;?\s*$/);
+      if (!match) return;
+      const names = match[1]
+        .split(',')
+        .map((name) => name.trim().replace(/^type\s+/, '').split(/\s+as\s+/)[0])
+        .filter((name) => name.length > 0);
+      found.push({ names, line: index + 1 });
+    });
+    return found;
+  };
+
+  /** The symbols `.` actually resolves to, read off the emitted declaration. */
+  const rootExports = (): string => {
+    const types = join(SRC, '..', 'dist', 'index.d.ts');
+    if (!existsSync(types)) {
+      throw new Error('ts/dist/index.d.ts is not emitted — run `npm run build` in ts/.');
+    }
+    return readFileSync(types, 'utf8');
+  };
+
+  it('control: the README imports from the bare package root at least twice', () => {
+    // Without this, a reformatted sample makes the assertion below compare an
+    // empty list and pass for nothing.
+    //
+    // The bound was written as `>= 3` while four of the six root samples were
+    // still wrong. `.` resolves to tokens plus theme, so exactly two samples
+    // can legitimately import from the root — the tokens one and the theme one
+    // — and the other four now name their own subpath. Three was therefore a
+    // count of the defect, not of the contract, and holding it would mean
+    // inventing a third root sample to keep a control green.
+    expect(rootImports().length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('control: the root declaration declares the symbols the root does export', () => {
+    // The probe can see a symbol that is there. `tokens` and `ThemeProvider`
+    // are the root's whole point, so their absence would mean the reader, not
+    // the README, is broken.
+    const declared = rootExports();
+    for (const name of ['tokens', 'ThemeProvider']) {
+      expect(declared, `dist/index.d.ts declares ${name}`).toMatch(
+        new RegExp(`\\b${name}\\b`),
+      );
+    }
+  });
+
+  it('imports from the root only symbols the root exports', () => {
+    // `.` resolves to tokens + theme and nothing else; every other area is
+    // reached by its own subpath. A sample that writes
+    // `import { Field } from '@lore-eden/ui'` tells the reader to write an
+    // import that does not type-check and is undefined at runtime.
+    const declared = rootExports();
+    const unexported = rootImports().flatMap(({ names, line }) =>
+      names
+        .filter((name) => !new RegExp(`\\b${name}\\b`).test(declared))
+        .map((name) => `README.md:${line} imports ${name} from the root`),
+    );
+    expect(unexported).toEqual([]);
+  });
+});
