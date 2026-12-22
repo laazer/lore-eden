@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 import structlog.contextvars
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -307,10 +308,14 @@ class TestTheyTravelToADjangoHost:
 
         return async_to_sync(call)()
 
+    @pytest.mark.django_db
     def test_request_id_middleware_wraps_a_django_asgi_app(self) -> None:
-        from mcp_transport_fixtures import configure_django
-
-        configure_django()
+        """`django_db` for a view that touches no table: Django connects
+        `close_old_connections` to `request_started`/`request_finished`, and the
+        ASGI handler fires both — the test client disconnects them, which is why
+        no other Django test here needs the mark. The project used to configure
+        `DATABASES = {}`, so there was no connection to close and the signal did
+        nothing."""
         from django.core.asgi import get_asgi_application
 
         response = self._get(RequestIDMiddleware(get_asgi_application()), "/mcp")
