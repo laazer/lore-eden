@@ -86,7 +86,6 @@ def _httpx(response: Any) -> tuple[int, bytes]:
 
 
 def django_client(*, with_context: bool = False) -> TransportClient:
-    configure_django()
     from django.test import Client
 
     client = Client()
@@ -109,28 +108,3 @@ def django_client(*, with_context: bool = False) -> TransportClient:
     return TransportClient(
         name="django", get_info=get_info, post_json=post, post_raw=post_raw
     )
-
-
-def configure_django() -> None:
-    """Settings for a Django project that is nothing but this URLconf.
-
-    ``CsrfViewMiddleware`` is present deliberately. It is in the default
-    ``MIDDLEWARE`` of every ``startproject``, and without the view's
-    ``csrf_exempt`` it rejects every POST with 403 before the handler runs —
-    so a test suite that omitted it would pass while real hosts got 403s.
-    """
-    import django
-    from django.conf import settings
-
-    if settings.configured:
-        return
-    settings.configure(
-        DEBUG=False,
-        SECRET_KEY="lore-eden-conformance-tests",
-        ALLOWED_HOSTS=["testserver"],
-        ROOT_URLCONF="django_urlconf",
-        MIDDLEWARE=["django.middleware.csrf.CsrfViewMiddleware"],
-        DATABASES={},
-        USE_TZ=True,
-    )
-    django.setup()

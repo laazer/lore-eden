@@ -1131,23 +1131,25 @@ describe('R9 the package surface', () => {
     expect(barrel.split('\n').length).toBeLessThanOrEqual(80);
   });
 
-  it('publishes all three menus and the new hooks from the package root', async () => {
-    // R5.2 and R9: the same props, from the root, plus the hooks the components
-    // are built on, which `tin-slice-card-15` and the fifteen call sites import.
-    const kit = await import('../src');
+  it('publishes all three menus and the new hooks from the subpaths that export them', async () => {
+    // R5.2 and R9: the same props, reachable by a consumer, plus the hooks the
+    // components are built on, which `tin-slice-card-15` and the fifteen call
+    // sites import.
+    //
+    // This read `await import('../src')` — the root barrel over the whole
+    // package, which lor-extract-lore-36 deletes: `.` now resolves to tokens
+    // plus theme, and every area has its own subpath. The claim is unchanged,
+    // and now names where each symbol is published rather than relying on one
+    // barrel to republish it: the menus from `./menus`, the hooks from
+    // `./hooks`.
+    const menus = (await import('../src/menus')) as Record<string, unknown>;
+    const hooks = (await import('../src/hooks')) as Record<string, unknown>;
 
-    for (const name of [
-      'OverflowMenu',
-      'OverflowMenuItem',
-      'OverflowMenuSection',
-      'ContextMenu',
-      'SearchMenu',
-      'useDismissOnOutside',
-      'useMenuPanel',
-      'nextMenuIndex',
-      'useAnchoredPanelPosition',
-    ]) {
-      expect(typeof (kit as Record<string, unknown>)[name]).toBe('function');
+    for (const name of ['OverflowMenu', 'OverflowMenuItem', 'OverflowMenuSection', 'ContextMenu', 'SearchMenu']) {
+      expect(typeof menus[name], `@lore-eden/ui/menus exports ${name}`).toBe('function');
+    }
+    for (const name of ['useDismissOnOutside', 'useMenuPanel', 'nextMenuIndex', 'useAnchoredPanelPosition']) {
+      expect(typeof hooks[name], `@lore-eden/ui/hooks exports ${name}`).toBe('function');
     }
   });
 });

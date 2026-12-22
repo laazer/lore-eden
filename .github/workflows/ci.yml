@@ -139,6 +139,50 @@ jobs:
     uses: ./.github/workflows/reusable-node.yml
     with:
       working-directory: ts
+      # The build goes in the caller's `test` input, not in reusable-node.yml:
+      # other repositories call that workflow and its contract is
+      # typecheck-and-test. The build belongs here because ts/tests read
+      # `ts/dist` — they fail, rather than skip, when it is missing, so an
+      # unbuilt tree is a red suite and not a quiet one.
+      test: npm run build && npm test
+
+  # The export boundary, exercised the way a consumer meets it. `ui-tests`
+  # above proves the package's own suite passes against its own source; it
+  # cannot tell whether the thing `npm pack` produces can be installed and
+  # imported by name, which is the whole point of the package existing.
+  #
+  # Same shape as the python `package` job below: build, pack, install the
+  # artifact somewhere that is not the source tree, import it, assert an
+  # absence. No consuming application is checked out — if one were needed, the
+  # boundary would not be a boundary.
+  ui-package:
+    name: the package installs and imports clean
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: ts/package-lock.json
+
+      - name: Install
+        working-directory: ts
+        run: npm ci
+
+      - name: Build and pack
+        working-directory: ts
+        run: |
+          set -euo pipefail
+          npm run build
+          npm pack --dry-run
+
+      # Packs again inside the script, installs the tarball under `mktemp -d`
+      # outside the checkout, and imports ./panes, ./chat and ./tokens as both
+      # ESM and CommonJS.
+      - name: A throwaway consumer installs the tarball and imports it
+        run: ts/scripts/consumer-smoke.sh
 
   self-check:
     name: gates grade this repo

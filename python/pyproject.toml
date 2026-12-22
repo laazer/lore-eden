@@ -52,12 +52,29 @@ sql = [
 service = [
     "structlog>=24.1.0",
 ]
-# The Django MCP transport. FastAPI is a hard dependency of this package and
-# Django deliberately is not: a host that mounts MCP on FastAPI must not be made
-# to install Django to do it. `lore_eden.mcp` imports neither transport eagerly,
-# so the protocol handler needs no web framework at all.
+# Django and no more: the MCP transport (`lore_eden.mcp.django_router`, which is
+# deliberately plain Django and argues the case in its own docstring) and the
+# Django-only half of `lore_eden.django` — fields, models, audit and services.
+# FastAPI is a hard dependency of this package and Django deliberately is not: a
+# host that mounts MCP on FastAPI must not be made to install Django to do it,
+# and `lore_eden.mcp` imports neither transport eagerly.
+#
+# The floor is 5.2 rather than the 4.2 this extra once declared. Not a
+# preference: djangorestframework 3.18 hard-requires `django>=5.2`, and
+# pytest-django dropped 4.2 in 4.13, so `django>=4.2` beside the `django-api`
+# extra below is a pair of declarations that contradict each other and that
+# nothing in CI ever resolves. `test_packaging.py` compares this floor against
+# the installed DRF's own metadata, so the next bump needs no decision.
 django = [
-    "django>=4.2",
+    "django>=5.2",
+]
+# The DRF half of `lore_eden.django`: views, routers and the throttle factory.
+# Written as "the Django extra, plus DRF" rather than restating Django, so a
+# host that asked only for this one still gets both and the two floors cannot
+# drift apart. DRF is not a dependency of anything else in this package.
+django-api = [
+    "lore-eden[django]",
+    "djangorestframework>=3.16",
 ]
 # The Postgres driver, for hosts that run one and for the conformance suite's
 # Postgres pass. SQLite needs nothing: it is in the standard library, which is
@@ -86,7 +103,17 @@ dev = [
     "httpx>=0.27.0",
     "sqlmodel>=0.0.22",
     "structlog>=24.1.0",
-    "django>=4.2",
+    # The floor the extras table declares, not a looser one: djangorestframework
+    # 3.18 hard-requires django>=5.2, so a dev environment pinned lower resolves
+    # a DRF nothing in CI runs. Measured on clean venvs: the py3.10 leg resolves
+    # Django 5.2.x and the py3.12 leg 6.1.x.
+    "django>=5.2",
+    # The Django-extra suite drives real views, so DRF is a test dependency even
+    # though a host installing `lore-eden[django]` alone never sees it.
+    "djangorestframework>=3.16",
+    # `[django]` rather than bare: the bare pin installs a pytest-django that
+    # dropped the Djangos this matrix still runs.
+    "pytest-django[django]>=4.14",
     "psycopg[binary]>=3.1",
     "bcrypt>=4.1.0",
     "cryptography>=42.0.0",
@@ -106,3 +133,12 @@ include = ["lore_eden*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# `tests/` on the path at configure time, before any plugin sets Django up:
+# `django_settings`, `django_urlconf` and the `django_app` package are imported
+# by dotted name from INSTALLED_APPS and ROOT_URLCONF, not by file path.
+pythonpath = ["tests"]
+# One settings module for the whole run. `settings.configure()` is one-shot per
+# process, so the helper this replaced let the first test file to call it decide
+# the settings for every other one — silently, because it returned early when
+# settings were already configured.
+DJANGO_SETTINGS_MODULE = "django_settings"

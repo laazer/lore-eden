@@ -135,6 +135,72 @@ distinctly from a hard one (a silent agent and a slow agent are different
 problems) over an execution backend, which may be a child process on this
 machine or a container somewhere else.
 
+## Django models, services and APIs
+
+`lore_eden.django` is the base layer a content-modelling Django project writes
+once and then stops writing: an abstract model with a name, a version,
+timestamps and an audit trail, a query service over one concrete model, and DRF
+viewsets and URL patterns that need no serializer class per resource.
+
+```python
+# models.py
+from django.db import models
+from lore_eden.django.models import CommonMetadata
+
+class Widget(CommonMetadata):
+    colour = models.CharField(max_length=32)
+
+# services.py
+from lore_eden.django.services import CommonMetadataService
+
+class WidgetService(CommonMetadataService[Widget]):
+    def __init__(self):
+        super().__init__(Widget)
+
+# views.py
+from lore_eden.django.views import CommonMetadataWriterViewSet
+
+class WidgetViewSet(CommonMetadataWriterViewSet):
+    _base_service = WidgetService()
+
+# urls.py
+from lore_eden.django.routers import CommonMetadataRouter, PkType
+
+router = CommonMetadataRouter(app_name="shop")
+router.register_object_space("widgets", WidgetViewSet, pk_type=PkType.INTEGER)
+urlpatterns = [*router.url_patterns]
+```
+
+That is a paged list, an item fetch, create, update and delete, with a 404 for a
+primary key that is not there.
+
+**Who wrote a row is the host's model, named in a setting.** With
+`LORE_EDEN_AUDIT_USER_MODEL` unset, `Widget` has no `created_by`/`updated_by`
+columns at all — a host that has no user-reference model is the default case,
+not an error. Set it to an `app_label.ModelName` and both columns appear;
+`widget.save(user=request.user)` then resolves that model and calls its
+`from_user` to get the reference row. The library knows nothing else about
+identity.
+
+**Pages are numbered from 1,** matching `lore_eden.service.pagination`, and
+`page=0` is a `ValueError` naming the parameter rather than a value quietly read
+as the first page. `query_by` hands back a sliced queryset rather than a
+materialised page, so a caller can still narrow it.
+
+**Rate limits are composed, not inherited.** `api_security_classes` returns an
+anonymous throttle and a per-user throttle for one module, each reading the
+host's own setting with a declared fallback — so a host puts them on its views
+without also adopting someone else's authentication and permission policy. Note
+what DRF actually does here: `AnonRateThrottle` has no cache key for an
+authenticated request, so the per-IP allowance governs anonymous traffic only.
+
+Two extras, because the split is real: `lore-eden[django]` installs Django alone
+and gives you fields, models, the audit hook and the services;
+`lore-eden[django-api]` adds DRF for the views, routers and throttles. Importing
+`lore_eden.django` loads neither framework — every name is bound on first use —
+and a test measures that in a fresh interpreter, because a Django-only extra
+that resolves and then raises `ImportError` is worse than one that never existed.
+
 ## Local instances
 
 `lore_eden.instances` runs a project's servers and dev clients on free ports and
@@ -257,7 +323,9 @@ Tokens are defined once and derived into the views callers need, so a
 component references a token rather than freezing its value:
 
 ```tsx
-import { ThemeProvider, vars, useScreenSize, useRegion } from '@lore-eden/ui';
+import { ThemeProvider } from '@lore-eden/ui/theme';
+import { vars } from '@lore-eden/ui/tokens';
+import { useScreenSize, useRegion } from '@lore-eden/ui/flex';
 
 <ThemeProvider mode="light">
   <div style={{ color: vars.accent }}>…</div>

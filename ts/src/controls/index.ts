@@ -8,3 +8,5 @@ export * from './color';
 export * from './colorHex';
 export * from './meter';
 export * from './trend';
+export { TabView, TAB_DIVIDER, reconcileSelection } from './TabView';
+export type { TabDefinition, TabEntry, TabViewProps } from './TabView';
