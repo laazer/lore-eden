@@ -232,6 +232,9 @@ def real_profile_fixture(tmp_path_factory) -> dict:
         for k, v in os.environ.items()
         if not k.startswith(("PYTEST_", "LORE_EDEN"))
     }
+    # The outer run sets this for pytest-django; the child is a plain pytest
+    # project with no django_settings module of its own.
+    env.pop("DJANGO_SETTINGS_MODULE", None)
     subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests"],
         cwd=root,
