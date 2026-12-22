@@ -9,6 +9,11 @@
  * carries the swap — so "the underlying primitives" here means our own 947-line
  * hook layer, and this file is what stops the next overlay re-authoring it.
  *
+ * The classifier itself lives in `primitiveSourceFixture` beside the hook
+ * vocabulary it reads — both this file and `overlayHookReachAdversarial.test.ts`
+ * grade with it, and a detector defined inside one `.test.ts` and imported by
+ * the other would run that file's suites twice.
+ *
  * ## Why the classifier is a function and not a list
  *
  * A hand-maintained list of overlay files passes forever: the component that
@@ -35,97 +40,11 @@ import { describe, expect, it } from 'vitest';
 import {
   OVERLAY_BEHAVIOUR_HOOKS,
   componentFiles,
+  looksLikeOverlay,
+  overlayFindings,
   sharedHookNames,
-  stripComments,
 } from './primitiveSourceFixture';
 import type { SourceFile } from './primitiveSourceFixture';
-
-/**
- * A rendered surface that floats over the page and can be dismissed.
- *
- * Three markers, any one of which is enough, because the kit spells an overlay
- * three ways: an ARIA role that only an overlay carries, a portal, or an
- * explicitly fixed panel. `role="listbox"` is in the set because
- * `ComposerCommandMenu` and `SearchMenu` are anchored panels wearing it — the
- * ARIA review there chose combobox+listbox over menu+menuitem, and a detector
- * keyed on `menu` alone would miss both.
- */
-const OVERLAY_MARKERS = [
-  /role=["'](?:dialog|alertdialog|menu|listbox|tooltip)["']/,
-  /createPortal\s*\(/,
-  /position:\s*["']fixed["']/,
-] as const;
-
-/**
- * Hand-wired dismissal: a listener attached to `document` or `window` for an
- * event that closes something, or a focus-restore the component performs itself.
- *
- * Anchored on the receiver, not the event name. `element.addEventListener` on
- * the component's own node is how a canvas listens for `wheel`; it is
- * `document.addEventListener('mousedown', …)` that is a reimplemented
- * {@link useDismissOnOutside}.
- */
-const RAW_WIRING_PATTERNS: ReadonlyArray<{ pattern: RegExp; instead: string }> = [
-  {
-    pattern: /\b(?:document|window|ownerDocument)\s*\.\s*addEventListener\s*\(\s*["']keydown["']/,
-    instead: 'useDialogDismiss (Escape) or useMenuKeyboard (arrows, Tab, typeahead)',
-  },
-  {
-    pattern:
-      /\b(?:document|window|ownerDocument)\s*\.\s*addEventListener\s*\(\s*["'](?:mousedown|pointerdown|click|focusin)["']/,
-    instead: 'useDismissOnOutside',
-  },
-  {
-    pattern: /\bdocument\s*\.\s*activeElement\b/,
-    instead: 'useDialogFocusTrap, which remembers and restores the opener',
-  },
-  {
-    pattern: /\bgetBoundingClientRect\s*\(\s*\)[\s\S]{0,400}?\b(?:innerHeight|innerWidth)\b/,
-    instead: 'useAnchoredPanelPosition, which already flips and clamps on both axes',
-  },
-];
-
-export interface OverlayFinding {
-  rel: string;
-  reason: string;
-}
-
-/** True when this text renders something an overlay-shaped marker identifies. */
-export function looksLikeOverlay(code: string): boolean {
-  return OVERLAY_MARKERS.some((marker) => marker.test(code));
-}
-
-/** The shared behaviour hooks this text reaches, by name. */
-export function hooksReached(code: string): string[] {
-  return OVERLAY_BEHAVIOUR_HOOKS.filter((hook) => new RegExp(`\\b${hook}\\b`).test(code));
-}
-
-/**
- * Every way one file breaks AC1.
- *
- * Two independent findings, so a component that reaches a hook *and* wires its
- * own listener beside it is still caught — which is the realistic regression,
- * not a wholesale reimplementation.
- */
-export function overlayFindings(rel: string, source: string): OverlayFinding[] {
-  const code = stripComments(source);
-  if (!looksLikeOverlay(code)) return [];
-  const findings: OverlayFinding[] = [];
-  if (hooksReached(code).length === 0) {
-    findings.push({
-      rel,
-      reason:
-        'renders a dismissible overlay and reaches none of the shared behaviour hooks in ' +
-        `ts/src/hooks/ (${OVERLAY_BEHAVIOUR_HOOKS.join(', ')})`,
-    });
-  }
-  for (const { pattern, instead } of RAW_WIRING_PATTERNS) {
-    if (pattern.test(code)) {
-      findings.push({ rel, reason: `wires ${pattern.source} by hand; reach ${instead}` });
-    }
-  }
-  return findings;
-}
 
 function overlays(): SourceFile[] {
   return componentFiles().filter((file) => looksLikeOverlay(file.code));

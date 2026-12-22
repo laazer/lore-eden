@@ -63,24 +63,105 @@ export interface SourceFile {
   code: string;
 }
 
-const BLOCK_COMMENT = /\/\*[\s\S]*?\*\//g;
-const LINE_COMMENT = /\/\/[^\n]*/g;
+/**
+ * How a file spells a comment. CSS and TypeScript do not agree, and treating
+ * them as if they did is a silent false pass in both directions.
+ *
+ * - **CSS has no line comment.** `//` is not a comment in any CSS grammar, so
+ *   blanking from it to end of line deletes real declarations. The payload in
+ *   `background: url(https://example.com/x.svg); color: var(--text);` is
+ *   everything after `//`, and a scan that never sees `var(--text)` reports a
+ *   reference that resolves as a file that declares nothing — AC8 green for a
+ *   stylesheet nobody read.
+ * - **TypeScript has strings.** `const sep = '//';` is not a comment and
+ *   `const glob = '/*.css';` is not a comment opener, but a regex stripper
+ *   blanks from the first to end of line and from the second to the next `*\/`
+ *   — which may be three hundred lines down, taking every `var(--…)`,
+ *   `font-size` and `role="dialog"` between them with it.
+ *
+ * Neither mis-strip is live at c531dee51fd1 and both are one commit away: eight
+ * stylesheets already write `font: inherit` and every `.tsx` is free to hold a
+ * URL. Both fail *towards green*, which is why the scanner is a scanner.
+ */
+export type Dialect = 'ts' | 'css';
+
+/** The dialect a path is read as. `.css` is CSS; everything else is TS-like. */
+export function dialectOf(path: string): Dialect {
+  return path.endsWith('.css') ? 'css' : 'ts';
+}
 
 /**
- * Comments blanked, newlines kept.
+ * Comments blanked, everything else kept, newlines preserved.
  *
- * Blanked rather than removed: a count that reports a line number has to be
- * able to report the line the reader will open, and deleting comment text
- * renumbers everything after the first docstring.
+ * Blanked rather than removed: a count that reports a line number has to report
+ * the line the reader will open, and deleting comment text renumbers everything
+ * after the first docstring.
+ *
+ * A single left-to-right pass with three states — code, string, comment — so a
+ * comment marker inside a string is text and a string quote inside a comment is
+ * not a string. Template literals are treated as one string: an interpolation
+ * holding a comment is not a thing this tree does, and reading `${…}` as code
+ * would mean tracking brace depth for no measured gain.
  */
-export function stripComments(text: string): string {
-  const blank = (match: string): string => match.replace(/[^\n]/g, ' ');
-  return text.replace(BLOCK_COMMENT, blank).replace(LINE_COMMENT, blank);
+export function stripComments(text: string, dialect: Dialect = 'ts'): string {
+  const out: string[] = [];
+  const keep = (from: number, to: number): void => {
+    out.push(text.slice(from, to));
+  };
+  const blank = (from: number, to: number): void => {
+    out.push(text.slice(from, to).replace(/[^\n]/g, ' '));
+  };
+  let index = 0;
+  let mark = 0;
+  while (index < text.length) {
+    const char = text[index];
+    if (char === '/' && text[index + 1] === '*') {
+      keep(mark, index);
+      const close = text.indexOf('*/', index + 2);
+      const end = close === -1 ? text.length : close + 2;
+      blank(index, end);
+      index = end;
+      mark = index;
+      continue;
+    }
+    if (dialect === 'ts' && char === '/' && text[index + 1] === '/') {
+      keep(mark, index);
+      const newline = text.indexOf('\n', index);
+      const end = newline === -1 ? text.length : newline;
+      blank(index, end);
+      index = end;
+      mark = index;
+      continue;
+    }
+    if (char === '"' || char === "'" || char === '`') {
+      // Skipped, not blanked: a string is code. `role="dialog"` and
+      // `font-family: "Mono"` both have to survive the pass.
+      index += 1;
+      while (index < text.length) {
+        if (text[index] === '\\') {
+          index += 2;
+          continue;
+        }
+        if (text[index] === char) {
+          index += 1;
+          break;
+        }
+        // An unterminated single-quoted string is a CSS apostrophe in prose,
+        // not a string. Stop at the newline rather than swallowing the file.
+        if (text[index] === '\n' && char !== '`') break;
+        index += 1;
+      }
+      continue;
+    }
+    index += 1;
+  }
+  keep(mark, text.length);
+  return out.join('');
 }
 
 function read(path: string): SourceFile {
   const text = readFileSync(path, 'utf8');
-  return { path, rel: repoPath(path), text, code: stripComments(text) };
+  return { path, rel: repoPath(path), text, code: stripComments(text, dialectOf(path)) };
 }
 
 /** Every `.css` under `ts/src`, sorted by path. Twelve at c531dee51fd1. */
@@ -204,8 +285,39 @@ export const localDeclarations = memo((): Map<string, string[]> => {
 
 // ── font-size literals (AC4, AC12) ────────────────────────────────────
 
-/** An absolute length, not a `var()`, not a keyword, not a percentage. */
-const ABSOLUTE_FONT_SIZE = /font-size:\s*(\d+(?:\.\d+)?)(px|pt|pc|in|cm|mm|Q)\b/g;
+/**
+ * An absolute length, not a `var()`, not a keyword, not a percentage.
+ *
+ * Three spellings the obvious form misses, each of which lands *below* AC12's
+ * floor while reading as nothing:
+ *
+ * - `font-size: .5px` — CSS allows a leading dot, and `\d+(?:\.\d+)?` requires
+ *   a digit before it. Half a pixel would have passed the floor assertion.
+ * - `font-size: 9.5PX` — units are ASCII case-insensitive in CSS.
+ * - `font-size: +9px` — a signed length is a length.
+ *
+ * None is live at c531dee51fd1, and all three are one keystroke from a literal
+ * the burn-down already counts, in files three siblings are editing.
+ */
+export const ABSOLUTE_FONT_SIZE =
+  /font-size:\s*[+]?(\d+(?:\.\d+)?|\.\d+)(px|pt|pc|in|cm|mm|Q)\b/gi;
+
+/**
+ * An absolute size inside the `font:` shorthand, which sets `font-size` too.
+ *
+ * `font: 9px/1.2 ui-monospace` declares a 9px font size and the `font-size:`
+ * scan above cannot see it — so a declaration below AC12's 10px floor can land
+ * without failing AC12 *and* without raising AC4's burn-down. This is not a
+ * hypothetical spelling: eight declarations under `ts/src` already use the
+ * shorthand (`font: inherit`, in ComposerCommands, shell, controls and media),
+ * so it is live idiom here and the next author reaching for it has a clean path
+ * past both criteria.
+ *
+ * `inherit`, `initial`, `unset` and the system keywords carry no length and are
+ * not matched — the capture requires a unit.
+ */
+export const FONT_SHORTHAND_SIZE =
+  /(?<![-\w])font:\s*[^;{}]*?(?<![-\w.])[+]?(\d+(?:\.\d+)?|\.\d+)(px|pt|pc|in|cm|mm|Q)\b/gi;
 
 export interface FontSizeLiteral {
   rel: string;
@@ -234,6 +346,28 @@ export const fontSizeLiterals = memo((): FontSizeLiteral[] => {
           value: Number(match[1]),
           unit: match[2],
         });
+      }
+    });
+  }
+  return found;
+});
+
+/**
+ * Absolute sizes written through the `font:` shorthand, in stylesheets under
+ * `ts/src`.
+ *
+ * Reported separately from {@link fontSizeLiterals} rather than folded in: AC4's
+ * recorded 43 is a count of `font-size:` declarations measured at c531dee, and
+ * widening the population the record ratchets would make the measured number
+ * stop matching the recorded one on arrival. The shorthand is a *floor*
+ * question (AC12), not a burn-down question.
+ */
+export const fontShorthandSizes = memo((): FontSizeLiteral[] => {
+  const found: FontSizeLiteral[] = [];
+  for (const file of stylesheets()) {
+    file.code.split('\n').forEach((text, index) => {
+      for (const match of text.matchAll(FONT_SHORTHAND_SIZE)) {
+        found.push({ rel: file.rel, line: index + 1, value: Number(match[1]), unit: match[2] });
       }
     });
   }
@@ -363,3 +497,184 @@ export const OVERLAY_BEHAVIOUR_HOOKS = [
   'useMenuKeyboard',
   'useMenuPanel',
 ] as const;
+
+/**
+ * A rendered surface that floats over the page and can be dismissed.
+ *
+ * Three markers, any one of which is enough, because the kit spells an overlay
+ * three ways: an ARIA role that only an overlay carries, a portal, or an
+ * explicitly fixed panel. `role="listbox"` is in the set because
+ * `ComposerCommandMenu` and `SearchMenu` are anchored panels wearing it — the
+ * ARIA review there chose combobox+listbox over menu+menuitem, and a detector
+ * keyed on `menu` alone would miss both.
+ */
+export const OVERLAY_MARKERS = [
+  /role=["'](?:dialog|alertdialog|menu|listbox|tooltip)["']/,
+  /createPortal\s*\(/,
+  /position:\s*["']fixed["']/,
+  // `aria-modal` is the fourth, and it is the one that closes the hole the
+  // other three leave: a dialog written `role={DIALOG_ROLE}` or `role={role}`
+  // matches no literal-role pattern, and a classifier that does not match a
+  // file exempts it from every assertion in this suite silently. Both real
+  // dialogs here (`controls/dialog.tsx`, `shell/CommandPalette.tsx`) carry it,
+  // so it costs nothing and it is the attribute a modal cannot omit.
+  /aria-modal=/,
+] as const;
+
+/**
+ * Hand-wired dismissal: a listener attached to `document` or `window` for an
+ * event that closes something, or a focus-restore the component performs itself.
+ *
+ * Anchored on the receiver, not the event name. `element.addEventListener` on
+ * the component's own node is how a canvas listens for `wheel`; it is
+ * `document.addEventListener('mousedown', …)` that is a reimplemented
+ * {@link useDismissOnOutside}.
+ */
+
+/**
+ * A page-level listener target.
+ *
+ * `document.addEventListener` is the spelling an author reaches for first, and
+ * it is three keystrokes from four that mean exactly the same thing and match
+ * no pattern anchored on the bare word: `document.body`,
+ * `document.documentElement`, `window.document` and
+ * `ref.current.ownerDocument.defaultView`. A detector that catches one spelling
+ * of a reimplementation and not its synonyms is a style rule, not a contract.
+ */
+const PAGE_TARGET =
+  String.raw`\b(?:document|window|ownerDocument)` +
+  String.raw`(?:\s*\.\s*(?:body|documentElement|defaultView|ownerDocument|document))*`;
+
+/** A key event that can carry a dismissal. `keyup` closes just as well as `keydown`. */
+const KEY_EVENT = String.raw`["'](?:keydown|keyup)["']`;
+
+export const RAW_WIRING_PATTERNS: ReadonlyArray<{ pattern: RegExp; instead: string }> = [
+  {
+    pattern: new RegExp(`${PAGE_TARGET}\\s*\\.\\s*addEventListener\\s*\\(\\s*${KEY_EVENT}`),
+    instead: 'useDialogDismiss (Escape) or useMenuKeyboard (arrows, Tab, typeahead)',
+  },
+  {
+    pattern: new RegExp(
+      `${PAGE_TARGET}\\s*\\.\\s*addEventListener\\s*\\(\\s*` +
+        String.raw`["'](?:mousedown|pointerdown|mouseup|pointerup|click|focusin)["']`,
+    ),
+    instead: 'useDismissOnOutside',
+  },
+  {
+    // `document.activeElement` is one of four ways to read the same thing:
+    // `getRootNode().activeElement` inside a shadow root, a destructured
+    // `const { activeElement } = document`, and `ownerDocument.activeElement`
+    // are the others. No `.tsx` under `ts/src` names it at all — every read
+    // lives in `hooks/useDialogFocusTrap.ts` and `hooks/useMenuPanel.ts`, which
+    // is the point — so the bare word is the right anchor and costs nothing.
+    pattern: /\bactiveElement\b/,
+    instead: 'useDialogFocusTrap, which remembers and restores the opener',
+  },
+  {
+    pattern: /\bgetBoundingClientRect\s*\(\s*\)[\s\S]{0,400}?\b(?:innerHeight|innerWidth)\b/,
+    instead: 'useAnchoredPanelPosition, which already flips and clamps on both axes',
+  },
+  {
+    // The generic hook is exempt for the hotkey that OPENS the palette
+    // (`CommandPalette.tsx:103`), and that exemption is a clean path straight
+    // through this criterion: `useEventListener('keydown', e => e.key ===
+    // 'Escape' && onClose())` is `useDialogDismiss` rewritten, through a hook
+    // the detector waves past. The discriminator is the handler, not the hook —
+    // an opener tests a chord, a dismissal tests Escape — so the pattern asks
+    // whether Escape is handled within the callback rather than whether
+    // `useEventListener` was used. Every `Escape` in a `.tsx` here is prose in
+    // a stripped docstring, so this fires on code only.
+    pattern:
+      /useEventListener\s*(?:<[^>]*>)?\s*\(\s*["'](?:keydown|keyup)["'][\s\S]{0,300}?\bEscape\b/,
+    instead: 'useDialogDismiss, which also refuses to fire for anything but the innermost overlay',
+  },
+];
+
+export interface OverlayFinding {
+  rel: string;
+  reason: string;
+}
+
+/** True when this text renders something an overlay-shaped marker identifies. */
+export function looksLikeOverlay(code: string): boolean {
+  return OVERLAY_MARKERS.some((marker) => marker.test(code));
+}
+
+/**
+ * The shared behaviour hooks this text *calls*, by name.
+ *
+ * A call, not a mention. The word test this started as is cleared by an unused
+ * import, by a type position (`ReturnType<typeof useMenuPanel>`), and by the
+ * string `'useDialogDismiss'` — three ways to satisfy "reaches the shared hook"
+ * while reaching nothing, and an unused import is what a author leaves behind
+ * when they replace the hook's behaviour with their own and forget the import
+ * line. AC1's word is *reaches*, so the pattern requires the parenthesis.
+ */
+export function hooksReached(code: string): string[] {
+  return OVERLAY_BEHAVIOUR_HOOKS.filter((hook) =>
+    new RegExp(`\\b${hook}\\s*(?:<[^>]*>)?\\s*\\(`).test(code),
+  );
+}
+
+/**
+ * Every way one file breaks AC1.
+ *
+ * Two independent findings, so a component that reaches a hook *and* wires its
+ * own listener beside it is still caught — which is the realistic regression,
+ * not a wholesale reimplementation.
+ */
+export function overlayFindings(rel: string, source: string): OverlayFinding[] {
+  const code = stripComments(source);
+  if (!looksLikeOverlay(code)) return [];
+  const findings: OverlayFinding[] = [];
+  if (hooksReached(code).length === 0) {
+    findings.push({
+      rel,
+      reason:
+        'renders a dismissible overlay and reaches none of the shared behaviour hooks in ' +
+        `ts/src/hooks/ (${OVERLAY_BEHAVIOUR_HOOKS.join(', ')})`,
+    });
+  }
+  for (const { pattern, instead } of RAW_WIRING_PATTERNS) {
+    if (pattern.test(code)) {
+      findings.push({ rel, reason: `wires ${pattern.source} by hand; reach ${instead}` });
+    }
+  }
+  return findings;
+}
+
+// ── Whole-file scanning (AC10) ────────────────────────────────────────
+
+export interface Hit {
+  rel: string;
+  /** 1-based line the match *starts* on. */
+  line: number;
+  /** The matched text, whitespace collapsed, for the failure message. */
+  text: string;
+}
+
+/**
+ * Match a pattern against each file's whole comment-stripped text, not line by
+ * line.
+ *
+ * A line-at-a-time scan cannot see a construct that spans lines, and CSS
+ * at-rules wrap as soon as they get long:
+ *
+ *     @media screen and (orientation: landscape) and
+ *       (min-width: 720px) {
+ *
+ * is a viewport query that no `@media[^{]*\(\s*min-width` applied per line will
+ * ever match — `@media` is on one line and `(min-width:` is on the next. The
+ * prelude is defined as everything up to the `{`, so the scan has to be.
+ */
+export function scanAcross(files: SourceFile[], pattern: RegExp): Hit[] {
+  const flags = pattern.flags.includes('g') ? pattern.flags : `${pattern.flags}g`;
+  const hits: Hit[] = [];
+  for (const file of files) {
+    for (const match of file.code.matchAll(new RegExp(pattern.source, flags))) {
+      const line = file.code.slice(0, match.index ?? 0).split('\n').length;
+      hits.push({ rel: file.rel, line, text: match[0].replace(/\s+/g, ' ').trim() });
+    }
+  }
+  return hits;
+}

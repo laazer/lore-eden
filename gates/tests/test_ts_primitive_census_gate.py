@@ -80,8 +80,35 @@ def census_repo(repo, *, allowlist: list[str], literals: int = 0, **extra):
     return repo
 
 
+
+#: A node process that could not load the gate, or threw before grading. It
+#: exits **1**, which is also the gate's own "found a violation" code — so every
+#: ``assert result.returncode == 1`` in this file is green against a gate that
+#: does not exist. Seven of them were, before this guard: the suite reported
+#: "7 passed" on a tree with no gate script in it at all.
+_CRASHED = (
+    "MODULE_NOT_FOUND",
+    "Cannot find module",
+    "SyntaxError",
+    "ReferenceError",
+    "TypeError:",
+    "UnhandledPromiseRejection",
+)
+
+
+def assert_graded(result) -> None:
+    """The gate ran and reached a verdict, rather than failing to start."""
+    text = f"{result.stdout}\n{result.stderr}"
+    for marker in _CRASHED:
+        assert marker not in text, (
+            f"the gate crashed rather than grading ({marker}); exit code 1 here is node's, "
+            f"not a finding:\n{text}"
+        )
+
 def run(repo, *args):
-    return repo.gate(GATE, "--repo", str(repo.root), *args)
+    result = repo.gate(GATE, "--repo", str(repo.root), *args)
+    assert_graded(result)
+    return result
 
 
 def output(result) -> str:
@@ -368,6 +395,134 @@ class TestTheBurnDown:
             ".a { font-size: var(--fs-micro); }\n",
         )
         assert run(repo, "--scope", "worktree").returncode == 0
+
+
+class TestTheCensusCannotBeFooledIntoCountingNothing:
+    """Four ways to be absent from a census that reports a pass.
+
+    Each is a *silent* miss: the gate exits 0, prints a count, and the count is
+    simply smaller than the tree. ``assert_examined`` catches a census that
+    counted nothing at all; it cannot catch one that counted most things.
+    """
+
+    def test_a_tsx_holding_a_non_ascii_character_is_still_counted(self, repo):
+        # MEASURED, not hypothetical. ``grep`` reads eight `.tsx` files under
+        # `ts/src` as *binary* because of a UTF-8 character in their prose —
+        # `controls/TabView.tsx`, `chat/ComposerCommandMenu.tsx`,
+        # `chat/LiveThinkingStream.tsx`, `chat/ChatMessageBubble.tsx`,
+        # `shell/CommandPalette.tsx`, `controls/meter.tsx`, `controls/trend.tsx`,
+        # `instances/InstanceRow.tsx` — and prints "Binary file … matches"
+        # instead of the line. A census shelling out to `grep` without `-a`
+        # under-counts both the primitives in those files and their importers,
+        # and the second is the dangerous half: an importer the gate cannot see
+        # makes a *live* primitive look like a zero-importer one.
+        #
+        # The plan named this trap at the top of its handoff. Nothing tested it.
+        census_repo(repo, allowlist=[])
+        repo.write(
+            "ts/src/controls/Toast.tsx",
+            "/** A toast \u2014 dismissed on a timer. */\nexport function Toast() { return null; }\n",
+        )
+        result = run(repo, "--scope", "worktree")
+        assert result.returncode == 1, output(result)
+        assert "Toast" in output(result), (
+            "a primitive in a file holding an em dash was not counted; the census is "
+            f"reading the file as binary:\n{output(result)}"
+        )
+
+    def test_an_importer_in_a_file_holding_a_non_ascii_character_still_clears_it(self, repo):
+        # The same trap one direction over, and the one that produces a false
+        # finding rather than a false pass.
+        census_repo(repo, allowlist=[])
+        repo.write("ts/src/controls/Toast.tsx", "export function Toast() { return null; }\n")
+        repo.write(
+            "ts/src/shell/Shell.tsx",
+            "/** The shell \u2014 holds the rail and the panes. */\n"
+            "import { Toast } from '../controls/Toast';\n"
+            "export function Shell() { return <Toast />; }\n",
+        )
+        result = run(repo, "--scope", "worktree")
+        assert result.returncode == 0, (
+            "an importer in a file holding an em dash was not seen, so a live primitive "
+            f"reads as a zero-importer one:\n{output(result)}"
+        )
+
+    def test_a_name_in_a_string_literal_is_not_an_importer(self, repo):
+        # A comment is already excluded. A string is the same mention with no
+        # comment marker: `logDev('Toast is not wired yet')` and a telemetry
+        # label `'Toast'` both name it and import nothing. Whatever strips
+        # comments has to read strings too, or the exclusion is cosmetic.
+        census_repo(repo, allowlist=[])
+        repo.write("ts/src/controls/Toast.tsx", "export function Toast() { return null; }\n")
+        repo.write(
+            "ts/src/shell/Shell.tsx",
+            "export function Shell() {\n"
+            "  track('Toast');\n"
+            "  return null;\n"
+            "}\n",
+        )
+        assert run(repo, "--scope", "worktree").returncode == 1, (
+            "a primitive named only inside a string literal cleared itself"
+        )
+
+    def test_an_index_tsx_is_a_barrel_too(self, repo):
+        # `isBarrel` asks whether the path ends `/index.ts`. An area whose
+        # barrel is a `.tsx` — because it re-exports a component and a type
+        # together — is then an ordinary module, and its re-export counts as an
+        # importer for every primitive in the area at once.
+        census_repo(repo, allowlist=[])
+        repo.write("ts/src/controls/Toast.tsx", "export function Toast() { return null; }\n")
+        repo.write("ts/src/controls/index.tsx", "export { Toast } from './Toast';\n")
+        assert run(repo, "--scope", "worktree").returncode == 1, (
+            "an index.tsx re-export cleared a primitive that has no consumer"
+        )
+
+
+class TestTheDefinitionsEdges:
+    """Export spellings the definition has to decide, and does not say.
+
+    `export default Foo` is live at `ts/src/controls/TabView.tsx:158`, so the
+    first of these is not a corner case — it is this tree.
+    """
+
+    def test_a_default_export_of_a_named_function_is_the_same_primitive_once(self, repo):
+        # `export function TabView(…)` then `export default TabView` is one
+        # primitive published twice. Counting it twice puts one name in the
+        # census under two identities, and an allowlist can then clear only one.
+        census_repo(repo, allowlist=["TabView"])
+        repo.write(
+            "ts/src/controls/TabView.tsx",
+            "export function TabView() { return null; }\nexport default TabView;\n",
+        )
+        result = run(repo, "--scope", "worktree")
+        assert result.returncode == 0, (
+            "one primitive exported twice was counted as two, and the allowlist "
+            f"cleared only one of them:\n{output(result)}"
+        )
+
+    def test_an_async_exported_component_is_counted(self, repo):
+        # `export async function X` matches no `export\s+(const|function|class)`
+        # pattern that forgets the modifier, and an async server component is
+        # exactly the shape a product app adds first.
+        census_repo(repo, allowlist=[])
+        repo.write("ts/src/panes/Pane.tsx", "export async function Pane() { return null; }\n")
+        result = run(repo, "--scope", "worktree")
+        assert result.returncode == 1, output(result)
+        assert "Pane" in output(result)
+
+    def test_a_stale_allowlist_entry_is_reported_not_ignored(self, repo):
+        # The allowlist may only shrink, and nothing is deleted — so a name in
+        # it that the tree no longer defines means a RENAME, and the renamed
+        # primitive is a new zero-importer one under a new name. An allowlist
+        # that silently tolerates stale entries lets the set be laundered: add
+        # the new name, keep the old, and the count never rises.
+        census_repo(repo, allowlist=["Toast", "Gone"])
+        repo.write("ts/src/controls/Toast.tsx", "export function Toast() { return null; }\n")
+        result = run(repo, "--scope", "worktree")
+        assert "Gone" in output(result), (
+            "the allowlist names a primitive the tree does not define and the gate said "
+            f"nothing:\n{output(result)}"
+        )
 
 
 class TestThisRepositorysOwnRecord:

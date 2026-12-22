@@ -89,8 +89,35 @@ def layered_repo(repo, *, tiers: dict[str, str] | None = None):
     return repo
 
 
+
+#: A node process that could not load the gate, or threw before grading. It
+#: exits **1**, which is also the gate's own "found a violation" code — so every
+#: ``assert result.returncode == 1`` in this file is green against a gate that
+#: does not exist. Seven of them were, before this guard: the suite reported
+#: "7 passed" on a tree with no gate script in it at all.
+_CRASHED = (
+    "MODULE_NOT_FOUND",
+    "Cannot find module",
+    "SyntaxError",
+    "ReferenceError",
+    "TypeError:",
+    "UnhandledPromiseRejection",
+)
+
+
+def assert_graded(result) -> None:
+    """The gate ran and reached a verdict, rather than failing to start."""
+    text = f"{result.stdout}\n{result.stderr}"
+    for marker in _CRASHED:
+        assert marker not in text, (
+            f"the gate crashed rather than grading ({marker}); exit code 1 here is node's, "
+            f"not a finding:\n{text}"
+        )
+
 def run(repo, *args):
-    return repo.gate(GATE, "--repo", str(repo.root), *args)
+    result = repo.gate(GATE, "--repo", str(repo.root), *args)
+    assert_graded(result)
+    return result
 
 
 def output(result) -> str:
