@@ -130,8 +130,9 @@ def require_tool_ran(tool: str, proc: subprocess.CompletedProcess[str]) -> None:
     detail = proc.stderr.strip().splitlines()
     hint = detail[-1] if detail else f"exit {proc.returncode} with no output"
     raise UnexaminableError(
-        f"{tool} did not run: {hint}. "
-        f"Install it, or remove the {tool} gate from this repo's hooks."
+        f"{tool} did not run: {hint}. Install it, or leave `{tool}` out of the "
+        "`toolchains` list in .lore-eden-gates.json — the plan then names this gate "
+        "as selected out, with the reason, instead of refusing here."
     )
 
 
@@ -696,6 +697,61 @@ def resolve_scope(repo: Path, diff_scope: str = STAGED, base_ref: str = "main") 
         merge_base,
         git_changed_paths(repo, SINCE, merge_base),
         describe_scope(SINCE, base_ref),
+    )
+
+
+@dataclass(frozen=True)
+class FilterInvocation:
+    """What a diff filter was asked to grade.
+
+    The two filters take **positional paths** rather than discovering them, so
+    they cannot use `resolve_gate_scope`. They still have to accept the same
+    `--repo`/`--scope`/`--base` argv every other gate does, because the profile
+    runner invokes all thirteen the same way: a filter that let those flags fall
+    through to `ruff` or `pylint` made the tool exit on an argument it did not
+    recognise, and the filter then reported "nothing was checked" on every run.
+    """
+
+    repo_prefix: str
+    paths: list[str]
+    repo: Path | None
+    diff_scope: str
+    base_ref: str
+
+
+def parse_filter_argv(argv: Sequence[str]) -> FilterInvocation:
+    """Split the shared flags out of a diff filter's project-relative path list.
+
+    One parser, not one per filter: the two are invoked identically by the same
+    runner, and drifting their argument handling is how one silently stops
+    matching diffs. ``argv[0]`` is the script name, as `sys.argv` hands it over.
+    """
+    repo_prefix = ""
+    repo_arg: str | None = None
+    diff_scope = STAGED
+    base_ref = DEFAULT_BASE_REF
+    paths: list[str] = []
+    index = 1
+    while index < len(argv):
+        arg = argv[index]
+        has_value = index + 1 < len(argv)
+        if arg == "--repo-prefix" and has_value:
+            repo_prefix, index = argv[index + 1].rstrip("/"), index + 2
+        elif arg == "--repo" and has_value:
+            repo_arg, index = argv[index + 1], index + 2
+        elif arg == "--scope" and has_value:
+            diff_scope, index = argv[index + 1], index + 2
+        elif arg == "--base" and has_value:
+            base_ref, index = argv[index + 1], index + 2
+        else:
+            paths.append(arg)
+            index += 1
+    return FilterInvocation(
+        repo_prefix=repo_prefix,
+        paths=paths,
+        repo=Path(repo_arg).resolve() if repo_arg else git_repo_root(),
+        diff_scope=diff_scope,
+        base_ref=base_ref,
     )
 
 

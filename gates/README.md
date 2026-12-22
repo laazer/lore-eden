@@ -21,15 +21,154 @@ repo is a copy that drifts. Re-run to refresh; `--check` reports drift without
 writing. A block written by loregarden's predecessor of this installer is
 replaced, not stacked beside.
 
-For the TypeScript gate, install this package's own dependencies once:
+The block names a **profile** and nothing else. It carries no gate name, no
+`glob:` and no `{staged_files}`: lefthook splits a long file list to fit the
+command-line limit and runs several sequential invocations of the one command,
+so the runner resolves the staged set itself and narrows it per gate by the
+suffixes the registry declares.
+
+### Two install modes
+
+`--mode path` is the default, and is this repository's own: the block invokes
+`gates/scripts/workspace-gates.sh` out of a lore-eden checkout, so the Python
+gates run under `python/.venv` where their tools are.
+
+`--mode package` is for a repository with **no lore-eden checkout on the
+machine**. The block invokes the bare name `lore-eden-gates`, which a consumer
+has on PATH from the wheel, and carries `--require-version` so a consumer on a
+different pin is told rather than silently graded by other rules:
 
 ```bash
-cd gates && npm install
+pip install "lore-eden-gates @ git+https://github.com/laazer/lore-eden@<ref>#subdirectory=gates"
+lore-eden-gates --list --profile full --surface ci      # what it would run
+```
+
+For the TypeScript gates, install the parser once. In package mode the
+dependencies live inside the installed package, so the command does it for you —
+and refuses rather than deleting a `node_modules` it did not create, because
+`npm ci` removes that directory before installing:
+
+```bash
+lore-eden-gates bootstrap-node          # or: cd gates/lore_eden_gates && npm ci
 ```
 
 The gate resolves its parser from here first, then from the graded repo, and
 fails loudly if neither has one. It never skips: a gate that cannot parse cannot
 report a file clean.
+
+## Profiles and environments
+
+Every refusal this library prints ends at this section, because it answers all
+three reasons it can refuse: a profile name nothing declares, a profile asked for
+outside the environment it is for, and a profile that selected no gate at all.
+
+```bash
+lore-eden-gates --list --profile full --surface ci
+```
+
+That prints the plan — the gates this environment and profile would run, in the
+order the run executes them, with every gate the environment selected out named
+beside its reason — and runs nothing.
+
+### The profiles
+
+A profile's gate set is **computed** from the language each gate grades, so a
+profile's name cannot promise more than it runs. Adding a gate to
+`lore_eden_gates/registry.py` is the whole edit: no hook, CI file or
+orchestration profile changes, and every narrow profile's disclosure grows in
+the same commit.
+
+| Profile | Grades | Gates | Declares the environments |
+|---|---|---|---|
+| `full` | every language | all 13 | `hook`, `ci`, `orchestration` |
+| `precommit` | every language | all 13 | `hook` only |
+| `py` | `.py` | py-organization, py-silent-except, py-git-subprocess, py-defensive-normalization, py-complexity, py-statements | any |
+| `ts` | `.ts`, `.tsx` | ts-organization, ts-silent-failures, ts-ux-states | any |
+| `css` | `.css` | css-organization, css-motion | any |
+| `sh` | `.sh` | sh-shellcheck | any |
+| `data` | `.json`, `.yml`, `.yaml`, `.toml` | data-formats | any |
+
+There is no `docs` profile. No gate here grades `.md`, and `.md` is in
+`ungated_globs` by declaration, so a `docs` profile could only ever select zero
+gates — which is a refusal. A profile that can only refuse is not a profile.
+
+`py`, `ts`, `css`, `sh` and `data` are **narrow**: each is a strict subset of
+`full`, so each prints, on a pass as well as on a failure, the titles of the
+gates it did **not** run. A cheap profile's pass must not read as a full one.
+
+### The environments
+
+`--surface hook | ci | orchestration` says where this run is. `precommit` is the
+only profile that restricts it, and asking for `precommit` in `ci` **refuses**
+rather than running the same gates under a name that would mean something else
+in a CI log.
+
+The rest of the environment is **declared, never probed off PATH**. A gate whose
+declared toolchain this environment has not got is named in the plan as selected
+out, with the reason, and counted in the profile's disclosure — it is never
+silently dropped, because a shorter list reads as a smaller job:
+
+```json
+{ "toolchains": ["python3", "node", "ruff", "pylint", "shellcheck"] }
+```
+
+Declaring nothing constrains nothing: a repository that has said nothing has not
+said it lacks the tools. The backstop is one layer down — a gate whose tool is
+genuinely missing at run time refuses rather than reporting no findings.
+
+`--toolchain <name>` (repeatable) wins over the file, so a CI job that installs a
+tool can say so without editing the consumer's config.
+
+### What the "does NOT establish" block tells you to do
+
+Every gate this run did not establish is printed with its title, grouped by **why
+it is absent**, and each group ends in the remedy for that reason:
+
+| Why it is absent | What is printed after its titles |
+|---|---|
+| the profile does not select it | `lore-eden-gates run --profile full` |
+| this environment declares none of its tools | add them under `"toolchains"`, or pass `--toolchain <name>` |
+| the gate declares another platform | grade it there, or record the decision |
+| **this repository declined it** | delete that `"excluded_gates"` entry |
+
+The reason's *kind* is carried from the planner rather than read back out of the
+sentence, because one of these sentences is the repository's own prose: copying a
+previous run's `requires node, which this environment does not declare` into the
+config that silences that gate is the obvious thing to do, and a remedy derived
+from the text would then answer with `--toolchain node` for a tool that is
+already declared. Where two reasons hold at once, both remedies are printed —
+performing only one of them leaves the gate exactly as absent.
+
+A reason a repository wrote is quoted as data: escape sequences, newlines and
+this library's own command name and flags are taken out of it before it is
+printed, so a reason cannot add a line to the output or read as an instruction
+this library gave.
+
+### Why a run exits what it exits
+
+| Exit | Meaning |
+|---|---|
+| `0` | every selected gate ran and passed |
+| `1` | a gate ran and found something |
+| `2` | **refused to run**: unknown profile, wrong environment, zero gates selected, an unresolvable comparison base, a pinned version that is not the installed one, or a gate that printed no verdict |
+| `130` | interrupted, including mid-gate |
+
+`1` and `2` are kept apart deliberately. "We examined your change and disliked
+it" is a claim about the whole change set, and it is false when a gate did not
+run — so a finding beside a gate that said nothing exits `2`, and both facts are
+printed. There is no `--force`, no `--allow-empty` and no `--ignore-environment`:
+a dismissible refusal is the hook-skipping flag wearing a different hat.
+
+### Which profile does this change deserve?
+
+```bash
+lore-eden-gates classify --repo . --scope branch --base main
+```
+
+Advisory, and **fail-closed by declaration**: a mixed change set, a path it does
+not recognise, a missing comparison base and an empty change set all select
+`full`, each with its reason printed. Nothing makes CI self-select — the reusable
+workflow takes `profile` as an input.
 
 ## The gates
 
@@ -238,6 +377,12 @@ refresh. The reason is written into the block itself, so a gate missing from it
 reads as a decision rather than as an install that went wrong. An unknown gate
 name is refused and nothing is written — a typo that silently installed the gate
 the repo meant to decline is the failure this prevents.
+
+The **runner** refuses the same typo, for the same reason one level down: the
+installed block no longer enumerates gates, so the exclusion now takes effect in
+the plan, and a key matching no gate there declines nothing while the consumer
+believes a gate is off. The refusal names the key, the file and the gate keys
+that exist.
 
 Found cutting loremaker over: its `lefthook.yml` names no gate commands, so the
 ticket recorded it collision-free, but `server-pre-commit.sh` reaches

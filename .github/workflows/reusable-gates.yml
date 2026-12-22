@@ -1,21 +1,40 @@
 # Run lore-eden's shared gates against a repo.
 #
-# Checks out lore-eden alongside the caller and points the gates at the caller's
-# tree, so a repo gets the gates without vendoring them — the vendoring is what
-# produced three drifted copies of the same file in the first place.
+# A consumer writes one line, and that line is the only pin:
 #
 #   jobs:
 #     gates:
-#       uses: laazer/lore-eden/.github/workflows/reusable-gates.yml@main
+#       uses: laazer/lore-eden/.github/workflows/reusable-gates.yml@<ref>
+#
+# This workflow then checks **its own source** out at `job.workflow_sha` /
+# `job.workflow_repository`, which GitHub sets to the commit and repository the
+# caller pinned. The input that used to name a second lore-eden ref is gone: a
+# second ref is a second pin, and a second pin that defaults to a branch is no
+# pin at all. If `job.workflow_sha` were ever empty, a `ref:` fallback would
+# check out the default branch and the job would pass having graded the caller's
+# code against
+# whatever is on main today — so nothing here names a second ref or defaults
+# to a branch. (`job.workflow_sha` does not exist on GitHub Enterprise Server; an
+# accepted limit, since lore-eden and TinkerCG are both on github.com.)
+#
+# It runs **one profile**, by name. It used to carry two hand-written shell
+# loops naming seven of the thirteen gates the installer writes into hooks, so
+# six gates ran at pre-commit and never here — drift nobody had decided on. The
+# gate list lives in `gates/lore_eden_gates/registry.py` and nothing here names
+# a gate.
 
 name: Gates
 
 on:
   workflow_call:
     inputs:
-      lore-eden-ref:
+      profile:
+        description: >-
+          full | py | ts | css | sh | data. `lore-eden-gates --list --profile
+          <name> --surface ci` prints what each would run. The classifier is
+          advisory and is deliberately not wired in here.
         type: string
-        default: main
+        default: full
       scope:
         description: staged | worktree | branch. Branch diffs against the base.
         type: string
@@ -37,8 +56,8 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          repository: laazer/lore-eden
-          ref: ${{ inputs.lore-eden-ref }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: lore-eden
 
       - uses: actions/setup-python@v5
@@ -49,28 +68,18 @@ jobs:
         with:
           node-version: '20'
           cache: npm
-          cache-dependency-path: lore-eden/gates/package-lock.json
+          cache-dependency-path: lore-eden/gates/lore_eden_gates/package-lock.json
 
-      - name: Install the TypeScript gate's parser
-        working-directory: lore-eden/gates
-        run: npm ci
+      - name: Install the TypeScript gates' parser
+        run: python3 lore-eden/gates/lore_eden_gates/cli.py bootstrap-node
 
-      - name: Run every gate
+      - name: Run the profile
         run: |
           set -euo pipefail
-          gates="$PWD/lore-eden/gates/lore_eden_gates"
-          repo="$PWD/repo"
-          base="origin/${{ github.event.pull_request.base.ref || 'main' }}"
-          for gate in \
-            py_organization_check.py \
-            py_silent_except_check.py \
-            py_git_subprocess_check.py \
-            py_defensive_normalization_check.py
-          do
-            echo "--- $gate"
-            python3 "$gates/$gate" --repo "$repo" --scope "${{ inputs.scope }}" --base "$base"
-          done
-          for gate in ts_organization_check.cjs ts_no_silent_failures_check.cjs ts_ux_states_check.cjs; do
-            echo "--- $gate"
-            node "$gates/$gate" --repo "$repo" --scope "${{ inputs.scope }}" --base "$base"
-          done
+          base="origin/${{ github.event.pull_request.base.ref || github.event.repository.default_branch }}"
+          python3 lore-eden/gates/lore_eden_gates/cli.py run \
+            --profile "${{ inputs.profile }}" \
+            --surface ci \
+            --repo "$PWD/repo" \
+            --scope "${{ inputs.scope }}" \
+            --base "$base"

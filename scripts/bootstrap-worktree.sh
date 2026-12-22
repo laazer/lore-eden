@@ -5,7 +5,8 @@
 # `git reset --hard` does not bring back because none of them is tracked:
 #
 #   python/.venv          the interpreter both pre-push commands look for
-#   gates/node_modules    the TypeScript gate's parser; without it 3 tests fail
+#   gates/lore_eden_gates/node_modules
+#                         the TypeScript gates' parser; without it 3 tests fail
 #   .git/hooks/           written by `lefthook install`, per-checkout
 #
 # This repo is worked in git worktrees, so a new one is created often and starts
@@ -77,14 +78,26 @@ step "the package, its dev extra, and the linters the hooks drive"
 "$VENV/bin/pip" install --quiet -e "$ROOT/python[dev]" ruff pylint
 
 # --------------------------------------------------------------------------- #
-# gates/node_modules
+# gates/lore_eden_gates/node_modules
 # --------------------------------------------------------------------------- #
 #
+# Inside the package directory, not beside it: `package.json` and its lockfile
+# moved in there so setuptools could ship them, and node resolves both by
+# walking up from the gate script's own directory.
+#
 # `npm ci`, not `npm install`: it fails on a lockfile that drifted where the
-# other quietly rewrites it. Same choice the CI workflow makes.
-step "gates/node_modules (the TypeScript gate's parser)"
-if command -v npm >/dev/null 2>&1; then
-  (cd "$ROOT/gates" && npm ci --silent)
+# other quietly rewrites it. Same choice the CI workflow makes. `bootstrap-node`
+# is the same command with one refusal in front of it — it will not delete a
+# `node_modules` it did not create, which `npm ci` would.
+step "gates/lore_eden_gates/node_modules (the TypeScript gates' parser)"
+if [ -d "$ROOT/gates/lore_eden_gates/node_modules" ]; then
+  # `bootstrap-node` refuses over an existing one rather than deleting it, so
+  # this script has to answer the idempotence question itself: re-running after
+  # a reset is when it is most needed, and a refusal there would be a failure
+  # over something that is already done.
+  echo "already present"
+elif command -v npm >/dev/null 2>&1; then
+  python3 "$ROOT/gates/lore_eden_gates/cli.py" bootstrap-node >/dev/null
   echo "installed"
 else
   # Not fatal: the Python gates and both suites still run. The TypeScript gate
