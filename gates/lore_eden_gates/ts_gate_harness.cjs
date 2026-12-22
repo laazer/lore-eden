@@ -131,7 +131,10 @@ function loadParse(repoRoot) {
  * why this step offered nothing.
  */
 function primaryCopyOfThisPackage(attempts) {
-  const packageDir = path.dirname(__dirname);
+  // `__dirname`, not its parent: `package.json` moved inside this directory so
+  // setuptools could ship it, and the primary checkout's copy is at the same
+  // relative place.
+  const packageDir = __dirname;
   let checkout = packageDir;
   while (!fs.existsSync(path.join(checkout, ".git"))) {
     const parent = path.dirname(checkout);

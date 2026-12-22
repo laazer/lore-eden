@@ -45,8 +45,10 @@ require_python()
 
 from precommit_git_diff import (  # noqa: E402 - deliberately after require_python(), see interpreter.py
     UnexaminableError,
+    describe_scope,
+    examined_line,
     git_diff_cached,
-    git_repo_root,
+    parse_filter_argv,
     parse_staged_additions,
     require_tool_ran,
     scrubbed_git_env,
@@ -138,37 +140,29 @@ def _head_text(repo: Path, repo_rel: str) -> str | None:
     return proc.stdout
 
 
-def _parse_args(argv: list) -> tuple[str, list]:
-    """Split ``--repo-prefix`` out of the project-relative path list.
-
-    Mirrors ``ruff_complexity_diff_filter._parse_args`` deliberately: the two
-    filters are invoked the same way by the same wrapper and drifting their
-    argument handling is how one silently stops matching diffs.
-    """
-    repo_prefix = ""
-    paths: list = []
-    i = 1
-    while i < len(argv):
-        if argv[i] == "--repo-prefix" and i + 1 < len(argv):
-            repo_prefix = argv[i + 1].rstrip("/")
-            i += 2
-            continue
-        paths.append(argv[i])
-        i += 1
-    return repo_prefix, paths
-
-
 def main(argv: list) -> int:
-    repo_prefix, server_rel_args = _parse_args(argv)
+    invocation = parse_filter_argv(argv)
+    repo_prefix, server_rel_args = invocation.repo_prefix, invocation.paths
+    repo = invocation.repo
+    # See the note in `ruff_complexity_diff_filter.main`: the verdict line is
+    # what separates "read your change and found no growth" from "read nothing".
+    print(
+        examined_line(
+            "pre-commit",
+            len(server_rel_args),
+            describe_scope(invocation.diff_scope, invocation.base_ref),
+        )
+    )
     if not server_rel_args:
         return 0
 
-    repo = git_repo_root()
     additions_map: dict[str, set[int]] = {}
     if repo is not None:
         additions_map = {
             path: {ln for ln, _ in items}
-            for path, items in parse_staged_additions(git_diff_cached(repo)).items()
+            for path, items in parse_staged_additions(
+                git_diff_cached(repo, invocation.diff_scope, invocation.base_ref)
+            ).items()
         }
 
     messages = _run_pylint_json(server_rel_args)

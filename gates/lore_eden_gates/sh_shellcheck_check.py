@@ -104,8 +104,10 @@ def run_shellcheck(paths: Sequence[Path], repo: Path | None) -> list[tuple[str, 
     except FileNotFoundError as exc:
         raise UnexaminableError(
             "shellcheck is not installed, so no shell script was examined. "
-            "Install it (`pip install shellcheck-py`), or remove the shell gate "
-            "from this repo's hooks."
+            "Install it (`pip install shellcheck-py`), or leave `shellcheck` out "
+            "of the `toolchains` list in .lore-eden-gates.json — the plan then "
+            "names this gate as selected out, with the reason, instead of "
+            "refusing here."
         ) from exc
     if proc.returncode not in (0, 1):
         detail = (proc.stderr.strip() or proc.stdout.strip()).splitlines()

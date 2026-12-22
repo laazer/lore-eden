@@ -24,7 +24,7 @@ from gate_coverage_check import (  # noqa: E402
     unused_globs,
 )
 from house_rules import HouseRulesError, load_house_rules  # noqa: E402
-from install_workspace_hooks import MANAGED_GATES  # noqa: E402
+from registry import GATES  # noqa: E402
 
 GATES_DIR = Path(__file__).resolve().parent.parent / "lore_eden_gates"
 
@@ -165,7 +165,7 @@ class TestEndToEnd:
         }
         installed = {
             gate.script.rsplit(".", 1)[0]
-            for gate in MANAGED_GATES
+            for gate in GATES
             if not gate.script.endswith("_diff_filter.py")
         }
         assert installed <= named, installed - named
