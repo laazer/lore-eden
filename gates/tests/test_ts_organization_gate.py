@@ -380,20 +380,28 @@ class TestAWorktreeBorrowsThePrimaryCheckoutsParser:
         shutil.copytree(
             GATES_DIR,
             primary.root / "gates" / "lore_eden_gates",
-            ignore=shutil.ignore_patterns("__pycache__"),
+            # `node_modules` lives inside the package directory now, so it has to
+            # be excluded by name: copying it in would give the `with_parser=False`
+            # primary a parser and the fixture would prove nothing.
+            ignore=shutil.ignore_patterns("__pycache__", "node_modules"),
         )
-        shutil.copy(GATES_DIR.parent / "package.json", primary.root / "gates" / "package.json")
+        # `package.json` and `node_modules` live inside the package directory now:
+        # setuptools can only ship package-data from inside it, and node resolves
+        # both by walking up from the gate script's own `__dirname`.
+        shutil.copy(GATES_DIR / "package.json", primary.root / "gates" / "lore_eden_gates" / "package.json")
         primary.write(".gitignore", "node_modules/\n")
         primary.commit("gates")
         if with_parser:
-            (primary.root / "gates" / "node_modules").symlink_to(GATES_DIR.parent / "node_modules")
+            (primary.root / "gates" / "lore_eden_gates" / "node_modules").symlink_to(
+                GATES_DIR / "node_modules"
+            )
         return primary
 
     @staticmethod
     def add_worktree(primary, *extra: str):
         worktree = primary.root / ".claude" / "worktrees" / "agent"
         run_git(["worktree", "add", "-q", *extra, "-b", "agent", str(worktree)], primary.root)
-        assert not (worktree / "gates" / "node_modules").exists()
+        assert not (worktree / "gates" / "lore_eden_gates" / "node_modules").exists()
         tree = Repo(worktree)
         ts_repo(tree, "src/Widget.tsx", FETCH_IN_COMPONENT)
         return tree

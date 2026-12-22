@@ -2,9 +2,9 @@
 
 Both were written, installed nowhere and tested by nothing — 423 lines the
 README described as "supporting, not installed as hooks", which is a decision
-nobody had actually made. They are in `MANAGED_GATES` now, so they need
-coverage of the thing that kept them out of it: what they do when their tool is
-absent from the machine.
+nobody had actually made. They are registry entries now, so they need coverage
+of the thing that kept them out of it: what they do when their tool is absent
+from the machine.
 
 They *reported a pass*. `python -m ruff` with ruff uninstalled exits non-zero
 with nothing on stdout, and `json.loads(stdout or "[]")` turns that into an
@@ -24,8 +24,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "lore_eden_gates"))
 
-from install_workspace_hooks import MANAGED_COMMAND_NAMES  # noqa: E402
 from precommit_git_diff import UnexaminableError, require_tool_ran  # noqa: E402
+from registry import GATES  # noqa: E402
 
 
 def installed(module: str) -> bool:
@@ -112,8 +112,9 @@ class TestTheFiltersRefuseWhenTheirToolIsMissing:
 class TestTheyAreActuallyInstalled:
     def test_both_are_managed_gates_now(self) -> None:
         # The gap this closes: they existed, and nothing invoked them.
-        assert "lore-eden-py-complexity" in MANAGED_COMMAND_NAMES
-        assert "lore-eden-py-statements" in MANAGED_COMMAND_NAMES
+        keys = {entry.key for entry in GATES}
+        assert "lore-eden-py-complexity" in keys
+        assert "lore-eden-py-statements" in keys
 
     def test_the_managed_set_is_thirteen(self) -> None:
         # Pinned so a gate cannot be dropped from the installer without a test
@@ -123,22 +124,19 @@ class TestTheyAreActuallyInstalled:
         # the whole stage over nothing and passed. Eleven since the TypeScript
         # silent-failure gate, twelve since the UX-states gate, thirteen since
         # the CSS motion gate.
-        assert len(MANAGED_COMMAND_NAMES) == 13
+        assert len(GATES) == 13
 
-    def test_ci_runs_every_managed_gate(self) -> None:
-        """CI's self-grade job must name every gate the installer installs.
+    def test_ci_grades_this_repo_through_the_profile_rather_than_a_gate_list(self) -> None:
+        """CI's self-grade job must reach every gate the installer installs.
 
-        The same drift, one layer up: adding these two to MANAGED_GATES left
-        CI's loop still listing five, so the repo would have installed gates it
-        never ran against itself. The loop is written out by hand because the
-        diff filters take positional paths rather than --repo/--scope and
-        cannot join it — so a check is the only thing keeping the two lists
-        honest.
+        It used to name them: two hand-written loops, which is how adding these
+        two left CI still listing five and the repo installing gates it never
+        ran against itself. The loops are gone — CI runs the `full` profile, and
+        `full` is computed from the registry — so what is checked here is that
+        the enumeration did not come back.
         """
-        from install_workspace_hooks import MANAGED_GATES
-
         ci = (
             Path(__file__).resolve().parent.parent.parent / ".github" / "workflows" / "ci.yml"
         ).read_text(encoding="utf-8")
-        missing = [gate.script for gate in MANAGED_GATES if gate.script not in ci]
-        assert missing == [], f"managed gates CI never runs against this repo: {missing}"
+        assert "--profile full" in ci
+        assert "for gate in" not in ci

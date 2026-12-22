@@ -117,15 +117,15 @@ class TestItFiresBeforeTheImportThatNeedsIt:
 class TestEveryInstalledPythonGateIsGuarded:
     """A new gate must not be able to ship without this.
 
-    Read from the installer's own table rather than a list here, so adding a
-    gate to what workspaces run is what makes this test cover it.
+    Read from the registry rather than a list here, so adding a gate to what
+    workspaces run is what makes this test cover it.
     """
 
     def test_all_of_them_call_require_python(self) -> None:
-        from install_workspace_hooks import MANAGED_GATES, PYTHON_RUNNER
+        from registry import GATES, RUNNER_PYTHON
 
-        python_gates = [gate.script for gate in MANAGED_GATES if gate.runner == PYTHON_RUNNER]
-        assert python_gates, "the installer stopped installing python gates"
+        python_gates = [gate.script for gate in GATES if gate.runner == RUNNER_PYTHON]
+        assert python_gates, "the registry stopped carrying python gates"
 
         unguarded = [
             script

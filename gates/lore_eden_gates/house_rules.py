@@ -95,6 +95,21 @@ class HouseRules:
     #: gate reads those handlers as silent. Empty means only the universal set.
     surfacing_calls: list[str] = field(default_factory=list)
 
+    #: The tool names this repository declares its environment has, e.g.
+    #: ``["python3", "node", "ruff"]``. Read by `environment.declared_environment`
+    #: and used to SELECT gates: a gate whose declared toolchain is not in this
+    #: list is named in the printed plan as selected out, with the reason, rather
+    #: than silently dropped. Declared and never probed off PATH — a runner that
+    #: probed would turn "this environment says it has no ruff" into "a smaller
+    #: profile passed".
+    #:
+    #: Empty, or absent, declares nothing and therefore constrains nothing: a
+    #: repository that has said nothing has not said it lacks the tools, and
+    #: reading silence as "no python3 here" would select zero gates for every
+    #: profile and refuse on the first commit. Fail-closed lives one layer down —
+    #: the gate itself refuses when its tool is not there at run time.
+    toolchains: list[str] = field(default_factory=list)
+
     #: Glob -> why it needs no gate, for every tracked path no gate grades.
     #: Read by ``gate_coverage_check``: a file type nobody decided about is the
     #: thing that rule exists to surface, so the exemption carries a reason
@@ -123,13 +138,14 @@ _FIELDS = {
     "ungated_globs",
     "excluded_gates",
     "surfacing_calls",
+    "toolchains",
 }
 
 #: The keys whose values are not strings. Kept explicit so the type check below
 #: stays a whitelist: a new string key needs no change here, and a new
 #: structured one has to be added on purpose.
 _OBJECT_FIELDS = {"ungated_globs", "excluded_gates"}
-_LIST_FIELDS = {"surfacing_calls"}
+_LIST_FIELDS = {"surfacing_calls", "toolchains"}
 
 
 def _validate_value(config_path: Path, key: str, value: object) -> None:

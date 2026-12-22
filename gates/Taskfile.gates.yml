@@ -5,14 +5,15 @@
 #       taskfile: /path/to/lore-eden/gates/Taskfile.gates.yml
 #       vars: { GATES: /path/to/lore-eden/gates/lore_eden_gates }
 #
-# The namespace already existed in two repos with four target names spelled
-# identically, and in a third with the same four things under different names.
-# It converged on its own; this is the spelling that won, plus the three gates
-# that had no target at all.
+# Every target names a PROFILE, never a gate. This file used to carry one target
+# per gate — a third enumeration of the gate list beside the installer's and the
+# reusable workflow's, and the three had already drifted: the workflow ran seven
+# of thirteen and this file named five. Adding, removing or re-flagging a gate is
+# now an edit to `lore_eden_gates/registry.py`, and no line here changes.
 #
-# Those three matter more than the tidiness: a gate reachable only by attempting
-# a commit is a gate nobody runs deliberately, so nobody finds out what it says
-# until it blocks them.
+# `list` prints what a profile would run without running it, which is how you
+# find out what a gate says before it blocks you — a gate reachable only by
+# attempting a commit is a gate nobody runs deliberately.
 #
 # Every target takes an optional scope, defaulting to the worktree — an agent's
 # edits are uncommitted when a gate fires, and that scope includes untracked
@@ -23,41 +24,65 @@ version: '3'
 vars:
   SCOPE: '{{.SCOPE | default "worktree"}}'
   REPO: '{{.REPO | default .USER_WORKING_DIR}}'
+  SURFACE: '{{.SURFACE | default "orchestration"}}'
+  PROFILE: '{{.PROFILE | default "full"}}'
 
 tasks:
-  py-organization:
-    desc: Python organization guardrails (size, duplication, dynamic access, vocabularies)
+  run:
+    desc: Run any profile — task hooks:run PROFILE=py SCOPE=branch
     cmds:
-      - python3 {{.GATES}}/py_organization_check.py --repo {{.REPO}} --scope {{.SCOPE}}
+      - python3 {{.GATES}}/cli.py run --profile {{.PROFILE}} --surface {{.SURFACE}} --repo {{.REPO}} --scope {{.SCOPE}}
 
-  py-silent-except:
-    desc: Broad excepts with an inert body — a success the code never had
+  full:
+    desc: Every gate this library ships
     cmds:
-      - python3 {{.GATES}}/py_silent_except_check.py --repo {{.REPO}} --scope {{.SCOPE}}
+      - task: run
+        vars: { PROFILE: full }
 
-  py-git-subprocess:
-    desc: git/gh calls routed through an env-scrubbing wrapper (opt-in; see house rules)
+  py:
+    desc: The gates that grade Python
     cmds:
-      - python3 {{.GATES}}/py_git_subprocess_check.py --repo {{.REPO}} --scope {{.SCOPE}}
+      - task: run
+        vars: { PROFILE: py }
 
-  py-defensive-normalization:
-    desc: Re-normalizing a value that should be constrained at its source
+  ts:
+    desc: The gates that grade TypeScript
     cmds:
-      - python3 {{.GATES}}/py_defensive_normalization_check.py --repo {{.REPO}} --scope {{.SCOPE}}
+      - task: run
+        vars: { PROFILE: ts }
 
-  ts-organization:
-    desc: TypeScript organization guardrails (size, duplication, API calls in components)
+  css:
+    desc: The gates that grade stylesheets
     cmds:
-      - node {{.GATES}}/ts_organization_check.cjs --repo {{.REPO}} --scope {{.SCOPE}}
+      - task: run
+        vars: { PROFILE: css }
 
-  all:
-    desc: Every shared gate, in one pass
+  sh:
+    desc: The gates that grade shell scripts
     cmds:
-      - task: py-organization
-      - task: py-silent-except
-      - task: py-git-subprocess
-      - task: py-defensive-normalization
-      - task: ts-organization
+      - task: run
+        vars: { PROFILE: sh }
+
+  data:
+    desc: The gates that grade configuration and lockfiles
+    cmds:
+      - task: run
+        vars: { PROFILE: data }
+
+  list:
+    desc: Print the gates a profile would run here, and run none of them
+    cmds:
+      - python3 {{.GATES}}/cli.py --list --profile {{.PROFILE}} --surface {{.SURFACE}}
+
+  classify:
+    desc: Which profile this change set deserves, and why (advisory, fail-closed)
+    cmds:
+      - python3 {{.GATES}}/cli.py classify --repo {{.REPO}} --scope {{.SCOPE}}
+
+  bootstrap-node:
+    desc: Install the TypeScript gates' parser into this package
+    cmds:
+      - python3 {{.GATES}}/cli.py bootstrap-node
 
   install:
     desc: Write the managed hook block into this repo's lefthook.yml

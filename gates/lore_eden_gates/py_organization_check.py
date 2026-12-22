@@ -91,8 +91,30 @@ _MID_DOT = "·"
 # Directories that never contribute catalog entries; pruned from the walk so we do not
 # descend into them. server/.venv alone holds >1400 vendored .py files.
 _CATALOG_PRUNE_DIRS: frozenset[str] = frozenset(
-    {".venv", ".git", "node_modules", "__pycache__", ".pytest_cache", ".ruff_cache", ".pyinstaller"}
+    {
+        ".venv",
+        ".git",
+        "node_modules",
+        "__pycache__",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".pyinstaller",
+        "site-packages",
+        ".mypy_cache",
+    }
 )
+
+#: Build output, which is a *copy* of the source beside it rather than code anything
+#: could reuse. Unpruned, `pip install`'s setuptools tree (gates/build/lib/<pkg>/) makes
+#: every function in the package a duplicate of itself: one `pip install .` in a checkout
+#: turned the DRY rule into a blanket refusal of every edit to the installed package.
+#: Pruned by name only when the directory is not itself a Python package — a repo whose
+#: real source lives in `build/` keeps being catalogued.
+_CATALOG_PRUNE_BUILD_DIRS: frozenset[str] = frozenset({"build", "dist", ".eggs", ".tox"})
+
+
+def _is_build_output(parent: Path, name: str) -> bool:
+    return name in _CATALOG_PRUNE_BUILD_DIRS and not (parent / name / "__init__.py").exists()
 
 _FORBIDDEN_DYNAMIC_ACCESS: frozenset[str] = frozenset({"getattr", "setattr"})
 
@@ -740,7 +762,11 @@ def build_repo_catalogs(
     for walk_root in python_source_roots(root, changed_files):
         for dirpath, dirnames, filenames in os.walk(walk_root):
             # Prune in place so os.walk does not descend into excluded trees.
-            dirnames[:] = [d for d in dirnames if d not in _CATALOG_PRUNE_DIRS]
+            dirnames[:] = [
+                d
+                for d in dirnames
+                if d not in _CATALOG_PRUNE_DIRS and not _is_build_output(Path(dirpath), d)
+            ]
             for filename in filenames:
                 if not filename.endswith(".py"):
                     continue
