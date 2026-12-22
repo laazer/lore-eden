@@ -8,8 +8,6 @@ function rather than a route per method.
 
 from __future__ import annotations
 
-from mcp_transport_fixtures import configure_django
-
 
 def test_a_post_survives_csrf_middleware() -> None:
     """Without ``csrf_exempt`` this is a 403 that never reaches the handler.
@@ -19,7 +17,6 @@ def test_a_post_survives_csrf_middleware() -> None:
     endpoint reachable at all. Asserted through the real middleware stack — a
     ``RequestFactory`` call would pass whether the exemption were there or not.
     """
-    configure_django()
     from django.test import Client
 
     response = Client().post(
@@ -34,7 +31,6 @@ def test_a_post_survives_csrf_middleware() -> None:
 
 def test_a_method_that_is_neither_get_nor_post_is_refused() -> None:
     """One view serves both verbs, so nothing else rejects the others for it."""
-    configure_django()
     from django.test import Client
 
     response = Client().put(
