@@ -5,6 +5,12 @@
  * `#3c3c3c` fields, `#0e639c` for the active tab — so it stayed dark while the
  * rest of an app went light. Every value here is a `var()` from `tokens/`, and
  * the buttons and field are the kit's own, so this sheet only lays them out.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: laying them out is the point. A
+ * colour control is a swatch grid, a field and a preview that have to stay
+ * aligned as the field's content changes width, and the swatch itself renders
+ * an arbitrary colour the operator chose — a value no token could hold, because
+ * it is not ours.
  */
 
 .le-color-picker {

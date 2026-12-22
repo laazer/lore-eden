@@ -1,4 +1,13 @@
-/* `/` command menu, `@` path picker, `/note` post-its, `/queue` chips. */
+/*
+ * `/` command menu, `@` path picker, `/note` post-its, `/queue` chips.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: the composer is a stacking problem.
+ * Each of these four affordances is an anchored overlay over a growing
+ * textarea, so what this file holds is position, z-order and the rule that the
+ * composer claims its own width in a bar and inherits it in a column — a
+ * relationship between two elements, which a token cannot express because a
+ * token is one value.
+ */
 
 .lg-composer-commands {
   position: relative;

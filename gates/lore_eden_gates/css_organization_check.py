@@ -46,6 +46,25 @@ rather than because it sounded prudent:
     A stylesheet nothing imports. Dead CSS reads as live CSS — it is the file
     people edit for an hour before discovering the page never loaded it.
 
+``header-reason``
+    A stylesheet under the token-source tree that does not *open* with a
+    sentence saying why its styling cannot be expressed in tokens. The rule is
+    not "have fewer sheets": it is that each one makes the argument in writing,
+    so the next one has to make it before it lands and a reviewer can tell a
+    sheet that earns its place from one that was the path of least resistance.
+    Scoped to the tree the tokens live in — a consumer's own stylesheet owes no
+    answer about our tokens — and off entirely when ``css_token_source`` names
+    no directory to scope to.
+
+``component-layout``
+    ``@media (max-width: …)`` inside a component stylesheet. A published kit has
+    no viewport of its own: the same primitive is drawn in a pane that is a
+    third of a screen and in one that is 80px tall, so a width media query there
+    is answering a question about the browser window while the thing that
+    actually changed is the container. ``@container`` asks the right one. The
+    reader's own preferences — ``prefers-reduced-motion``, and ``print`` — are
+    not layout decisions and are not findings.
+
 Waivers, on the offending line or the line above it::
 
     color: #6fae8f; /* css-org: allow-colour (matching a screenshot exactly) */
@@ -110,6 +129,34 @@ _IMPORTANT_RE = re.compile(r"!\s*important\b")
 _WAIVER_ARG_RE = re.compile(r"css-org: allow-important\s*\(\s*([^)]+?)\s*\)")
 #: An at-rule that applies the reader's own preference rather than an author's.
 _READER_PREFERENCE_RE = re.compile(r"@media\b[^{]*prefers-reduced-motion", re.I)
+
+#: The prelude of an ``@media`` at-rule: everything from the word to its ``{``.
+#:
+#: Matched across newlines deliberately. A long query wraps, and
+#: ``@media screen and (orientation: landscape) and\n  (min-width: 720px) {``
+#: is a viewport query no line-at-a-time scan can see — ``@media`` is on one
+#: line and ``(min-width:`` is on the next.
+_MEDIA_PRELUDE_RE = re.compile(r"@media\b([^{;]*)", re.I | re.S)
+
+#: A media feature that asks about the viewport's size or shape.
+#:
+#: Both spellings, because a detector keyed on one reads the other as clean:
+#: ``(min-width: 340px)`` is the legacy form and ``(width >= 340px)`` is the
+#: range form of the same question. ``device-width`` and ``aspect-ratio`` are in
+#: the set because a primitive asking either is asking about the window.
+_VIEWPORT_FEATURE_RE = re.compile(
+    r"\(\s*(?:min-|max-)?(?:device-)?(?:width|height|aspect-ratio)\s*[:<>=]"
+    r"|\(\s*\d[^)]*?[<>]=?\s*(?:device-)?(?:width|height|aspect-ratio)\s*[<>]?=?",
+    re.I,
+)
+
+#: The smallest number of words that distinguishes a sentence from a label.
+#:
+#: Ten, because ``/* paneChrome.css */`` is the cheapest way to satisfy "has a
+#: comment" and costs one word. Whether the sentence is TRUE stays a reviewer's
+#: judgement — this grades neither the writing nor the claim.
+MIN_HEADER_WORDS = 10
+
 #: `import './x.css'`, `@import "./x.css"`, `from "./x.css"` — any mention of the
 #: file's name in a source file counts. Deliberately loose: this rule is about a
 #: stylesheet nothing knows about, and a false negative beats accusing a live
@@ -380,6 +427,110 @@ def third_party_packages(repo: Path | None) -> frozenset[str]:
     return frozenset(names)
 
 
+def token_source_tree(repo: Path | None, rules: HouseRules) -> Path | None:
+    """The tree the token file lives in, which is what the two rules below scope to.
+
+    The *first* path component of ``css_token_source``: this repository declares
+    ``ts/src/tokens/specs.ts``, so the tree is ``ts/`` — the published package
+    that owns the tokens. A sheet under ``app/`` is a consumer's own and owes no
+    answer about our tokens.
+
+    ``None`` when there is no token source, and ``None`` when the token source
+    names no directory at all. A bare ``tokens.ts`` at the repo root would make
+    the tree the whole repository, which is not a scope — it is the absence of
+    one wearing a scope's clothes, and it would grade every stylesheet in the
+    checkout against a tree the gate had to guess.
+    """
+    if repo is None or not rules.css_token_source:
+        return None
+    parts = Path(rules.css_token_source).parts
+    if len(parts) < 2:
+        return None
+    return repo / parts[0]
+
+
+def _under(path: Path, tree: Path) -> bool:
+    """``path`` is inside ``tree``, by path components rather than by prefix.
+
+    Components, not ``startswith``: ``/w/repo`` is a string prefix of
+    ``/w/repo-vendor/x.css``, which is where a vendored tree sits. Compared
+    directly rather than through ``relative_to``, whose ``ValueError`` means
+    "not inside" — an answer this rule wants, not a failure, and a handler that
+    turns one into the other is indistinguishable from a rule that is off.
+    """
+    inside = path.resolve().parts
+    root = tree.resolve().parts
+    return inside[: len(root)] == root
+
+
+def header_reason_finding(
+    path: Path, lines: list[str], *, repo: Path | None, rules: HouseRules
+) -> Finding | None:
+    """A stylesheet under the token-source tree that states no reason for existing.
+
+    "Opens with" is part of the rule: a reason a reader meets on line 40 is one
+    they meet after they have already decided what the file is. So the first
+    thing in the file that is not whitespace has to be a comment, and that
+    comment has to carry a sentence — ``MIN_HEADER_WORDS`` words, which is the
+    cheapest check that separates a sentence from a label without grading the
+    writing. Whether the sentence is *true* stays a reviewer's judgement, which
+    is the one thing this rule deliberately does not try to decide.
+    """
+    tree = token_source_tree(repo, rules)
+    if tree is None or not _under(path, tree):
+        return None
+
+    text = "\n".join(lines)
+    stripped = text.lstrip()
+    prose = ""
+    if stripped.startswith("/*"):
+        body = stripped[2:]
+        close = body.find("*/")
+        prose = (body if close == -1 else body[:close]).replace("*", " ")
+    words = [word for word in prose.split() if word]
+    if len(words) >= MIN_HEADER_WORDS:
+        return None
+    return Finding(
+        1,
+        "opens with no stated reason: a stylesheet under the token-source tree has to "
+        "say, in its header, why this component's styling cannot be expressed in tokens "
+        f"(at least {MIN_HEADER_WORDS} words of it). A filename is not a reason",
+    )
+
+
+def component_layout_findings(code: list[str]) -> list[Finding]:
+    """``@media`` keyed on the viewport's size, inside a component stylesheet.
+
+    A published kit has no viewport of its own, so a width query here is
+    answering a question about the browser window while the thing that actually
+    changed is the container the primitive was drawn in. ``@container`` asks the
+    right one.
+
+    One finding per at-rule rather than per feature: a reader fixing it rewrites
+    the whole query. The reader's own preferences are not layout decisions —
+    every ``@media`` under this repository's own ``ts/src`` is
+    ``prefers-reduced-motion: reduce``, and a detector that flagged those would
+    make the rule unsatisfiable without deleting the accessibility behaviour the
+    motion gate requires.
+    """
+    text = "\n".join(code)
+    findings = []
+    for match in _MEDIA_PRELUDE_RE.finditer(text):
+        if not _VIEWPORT_FEATURE_RE.search(match.group(1)):
+            continue
+        lineno = text.count("\n", 0, match.start()) + 1
+        query = " ".join(match.group(0).split())
+        findings.append(
+            Finding(
+                lineno,
+                f"`{query}` keys a primitive's layout on the viewport. A pane can be a "
+                "third of a screen or eighty pixels tall and the same primitive is drawn "
+                "in both — write it as `@container` against the container's own size",
+            )
+        )
+    return findings
+
+
 def orphan_finding(path: Path, repo: Path | None, lines: list[str]) -> Finding | None:
     """A stylesheet no source file mentions.
 
@@ -420,10 +571,19 @@ def check_file(
     token_names: frozenset[str],
     token_colours: dict[str, str],
     third_party: frozenset[str],
+    rules: HouseRules | None = None,
 ) -> list[str]:
-    """Every rule against one stylesheet, scoped to the lines this change touched."""
+    """Every rule against one stylesheet, scoped to the lines this change touched.
+
+    ``rules`` is optional and loaded on demand: the two tree-scoped rules need
+    the declared ``css_token_source`` and the caller in this module already has
+    it, so passing it saves a read per file without making the parameter
+    something every caller has to know about.
+    """
     lines = content.splitlines()
     code = _strip_comments(content).splitlines()
+    if rules is None and repo is not None:
+        rules = load_house_rules(repo)
 
     findings: list[Finding] = []
     if token_names:
@@ -431,6 +591,9 @@ def check_file(
     if token_colours:
         findings.extend(duplicate_colour_findings(lines, code, token_colours))
     findings.extend(important_findings(lines, code, third_party))
+    tree = None if rules is None else token_source_tree(repo, rules)
+    if tree is not None and _under(path, tree):
+        findings.extend(component_layout_findings(code))
 
     scoped = [
         f for f in findings if touched_lines is None or f.lineno in touched_lines
@@ -451,6 +614,12 @@ def check_file(
     orphan = orphan_finding(path, repo, lines)
     if orphan is not None:
         scoped.append(orphan)
+    # Whole-file as well, and not diff-scoped: "opens with a reason" is a
+    # property of the file, and a change that adds a rule to a header-less sheet
+    # touches no line the header would have been on.
+    header = None if rules is None else header_reason_finding(path, lines, repo=repo, rules=rules)
+    if header is not None:
+        scoped.append(header)
 
     return [f"{path}:{f.lineno}: {f.message}" for f in sorted(scoped, key=lambda f: f.lineno)]
 
@@ -536,6 +705,7 @@ def _check(invocation: Invocation) -> int:
                 token_names=token_names,
                 token_colours=token_colours,
                 third_party=third_party,
+                rules=rules,
             )
         )
 

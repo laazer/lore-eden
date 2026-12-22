@@ -186,7 +186,15 @@ class TestWhatCountsAsAnImporter:
     """
 
     def test_a_real_consumer_clears_a_primitive(self, repo):
-        census_repo(repo, allowlist=[])
+        # `Shell` is allowlisted and `Toast` is not, which is the whole assertion:
+        # the fixture tree has TWO zero-importer primitives, because the thing at
+        # the top of an import chain is never imported either. Leaving `Shell`
+        # off the list would make this case pass or fail on `Shell` rather than
+        # on `Toast`, and the only rule that clears a composition point without
+        # recording it — "a primitive that imports another primitive is exempt" —
+        # would exempt ChatMessages, NavRail and StatusBar on the real tree,
+        # which are exactly the unused composites the census exists to surface.
+        census_repo(repo, allowlist=["Shell"])
         repo.write("ts/src/controls/Toast.tsx", "export function Toast() { return null; }\n")
         repo.write(
             "ts/src/shell/Shell.tsx",
@@ -268,7 +276,10 @@ class TestTheAllowlist:
         # A primitive that gained a consumer and is still listed is fine: the
         # list shrinking is the direction the operator asked for, and failing on
         # a stale entry would punish the fix.
-        census_repo(repo, allowlist=["Toast", "Switch"])
+        # `Shell` is on the list for the reason given in
+        # `test_a_real_consumer_clears_a_primitive`: it is the top of the import
+        # chain here, so nothing imports it either.
+        census_repo(repo, allowlist=["Toast", "Switch", "Shell"])
         repo.write("ts/src/controls/Toast.tsx", "export function Toast() { return null; }\n")
         repo.write("ts/src/controls/Switch.tsx", "export function Switch() { return null; }\n")
         repo.write(
@@ -433,7 +444,7 @@ class TestTheCensusCannotBeFooledIntoCountingNothing:
     def test_an_importer_in_a_file_holding_a_non_ascii_character_still_clears_it(self, repo):
         # The same trap one direction over, and the one that produces a false
         # finding rather than a false pass.
-        census_repo(repo, allowlist=[])
+        census_repo(repo, allowlist=["Shell"])
         repo.write("ts/src/controls/Toast.tsx", "export function Toast() { return null; }\n")
         repo.write(
             "ts/src/shell/Shell.tsx",

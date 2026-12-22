@@ -13,6 +13,13 @@
  *
  * Class names keep the source's spelling so a cut-over is a swap rather than a
  * rewrite of every call site.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: a control is states and composition,
+ * not values. `:hover`, `:active`, `:disabled`, `:focus-visible` and
+ * `[aria-pressed]` each select a different combination of the same tokens, and
+ * which combination belongs to which state is the design — a token is one
+ * value and cannot carry the mapping. The values themselves are all `var()`
+ * already.
  */
 
 .le-btn {

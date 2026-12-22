@@ -43,12 +43,29 @@ const RECORD_PATH = 'gates/lore_eden_gates/primitive_census_allowlist.json';
 /** The count measured on the clean worktree at c531dee51fd1, by this file's own scan. */
 const CEILING_AT_C531DEE = 43;
 
-/** Per-stylesheet split at c531dee51fd1, re-measured by this suite's author. */
+/**
+ * Per-stylesheet split, and the one file AC12 is allowed to move.
+ *
+ * At c531dee51fd1 this read `paneChrome.css: 14`. It is **11** here, and the
+ * three that went are the three AC12 names by line — `paneChrome.css:101`
+ * `.pane-empty-eyebrow`, `:132` `.primitive-picker-legend`, `:199`
+ * `.primitive-option-category`, all 9.5px mono and all now
+ * `font-size: var(--fs-micro)`.
+ *
+ * AC4 ("this ticket converts none of them") and AC12 ("the three live
+ * declarations below the floor are raised to `var(--fs-micro)`") cannot both be
+ * true of `paneChrome.css`, because the three sub-floor declarations ARE three
+ * of its fourteen literals. Raising them is the thing AC12 asks for, so AC4's
+ * per-file figure for that one file moves with them and the other three files
+ * are unchanged — which is still the whole of what this assertion is for: it
+ * says which file moved, and no file moved that AC12 did not name.
+ */
 const SPLIT_AT_C531DEE: Record<string, number> = {
   'ts/src/chat/ChatLook.css': 11,
   'ts/src/chat/ComposerCommands.css': 14,
   'ts/src/chat/LiveThinkingStream.css': 4,
-  'ts/src/panes/paneChrome.css': 14,
+  // 14 at c531dee, less AC12's three 9.5px declarations.
+  'ts/src/panes/paneChrome.css': 11,
 };
 
 interface CensusRecord {

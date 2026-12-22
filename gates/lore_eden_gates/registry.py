@@ -184,6 +184,28 @@ GATES: tuple[Gate, ...] = (
         "ts_ux_states_check.cjs",
         "typescript",
     ),
+    # A primitive never imports an adapter, proven on source rather than on the
+    # built output `ts/tests/distOutput.test.ts:333` walks — a build is not
+    # something a pre-commit hook can afford. The tiers are read from the graded
+    # repo's own `src/surface.ts`, so this gate enumerates no directories.
+    _gate(
+        "lore-eden-ts-layering",
+        "TypeScript layering (primitive never imports an adapter)",
+        RUNNER_NODE,
+        "ts_layering_check.cjs",
+        "typescript",
+    ),
+    # A component the kit publishes and nothing consumes. `empty.tsx` and
+    # `item.tsx` shipped with zero importers; the reference surveyed for the same
+    # primitives has 18 files importing its shared dialog. The dated allowlist
+    # may only shrink, and nothing is deleted to satisfy it.
+    _gate(
+        "lore-eden-ts-primitive-census",
+        "TypeScript primitive census (importers, allowlist, font-size burn-down)",
+        RUNNER_NODE,
+        "ts_primitive_census_check.cjs",
+        "typescript",
+    ),
     # Stylesheets. A Python program that grades `.css`, which is exactly why
     # membership is computed from `language`: a consumer asking for `py` must
     # not have their stylesheets graded under that name.

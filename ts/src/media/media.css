@@ -2,6 +2,13 @@
  * Media: a drop zone, a video player, a gallery.
  *
  * Written for this kit, on its tokens, like `controls.css`.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: each of the three is a layered
+ * composition. The drop zone is a dashed border that changes on a drag state
+ * the stylesheet alone can see; the player overlays controls on a video and has
+ * to keep them legible over arbitrary frames; the gallery is a grid whose
+ * column count follows its own width. Tokens supply every colour and gap here —
+ * what they cannot supply is the stacking and the grid.
  */
 
 /* ── Drop zone ──────────────────────────────────────────────────────── */

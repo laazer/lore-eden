@@ -1,4 +1,12 @@
-/* Sparkline and stepper, on the kit's tokens. */
+/*
+ * Sparkline and stepper, on the kit's tokens.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: an SVG sparkline is styled through
+ * properties no token vocabulary carries — `fill: none`, `stroke: currentColor`
+ * and a stroke width that has to stay hairline at any size — and `currentColor`
+ * is the whole mechanism: the line follows whatever colour the host set, so the
+ * stylesheet deliberately declares no colour of its own to tokenise.
+ */
 
 .le-sparkline {
   display: block;

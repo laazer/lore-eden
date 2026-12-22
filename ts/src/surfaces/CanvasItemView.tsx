@@ -370,7 +370,7 @@ export function CanvasItemView({
         flexDirection: "column",
         overflow: "hidden",
         background: "var(--bg)",
-        border: "1px solid var(--bd)",
+        border: "1px solid var(--border)",
         borderRadius: 6,
         // Overlap is the point of a canvas, so an item must occlude what is under
         // it rather than letting it show through.

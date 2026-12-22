@@ -7,7 +7,7 @@ Hand-written prose is the exact drift AC3 exists to kill: it is correct on the
 day it is written and silently wrong afterwards.
 
 The failure this guards against is specific. A consumer runs `py`, sees a pass,
-and reads it as "the gates passed" — when seven of the thirteen never ran.
+and reads it as "the gates passed" — when nine of the fifteen never ran.
 """
 
 from __future__ import annotations
@@ -28,6 +28,8 @@ PY_DOES_NOT_ESTABLISH = (
     "TypeScript organization guardrails",
     "TypeScript silently-caught failures",
     "TypeScript UX states",
+    "TypeScript layering (primitive never imports an adapter)",
+    "TypeScript primitive census (importers, allowlist, font-size burn-down)",
     "CSS organization guardrails",
     "CSS motion",
     "Shell script analysis (shellcheck)",
@@ -49,7 +51,7 @@ def _run(profile_name: str, *, results=None, surface: str = "ci") -> tuple[str, 
 
 
 class TestTheListIsGeneratedFromTheRegistry:
-    def test_py_does_not_establish_the_seven_gates_it_does_not_run(self):
+    def test_py_does_not_establish_the_nine_gates_it_does_not_run(self):
         assert profiles.does_not_establish("py") == PY_DOES_NOT_ESTABLISH
 
     def test_the_list_is_titles_and_every_title_comes_from_the_registry(self):
@@ -57,7 +59,7 @@ class TestTheListIsGeneratedFromTheRegistry:
         for name in ("py", "ts", "css", "sh", "data"):
             assert set(profiles.does_not_establish(name)) <= titles
 
-    @pytest.mark.parametrize(("name", "count"), [("py", 7), ("ts", 10), ("css", 11), ("sh", 12), ("data", 12)])
+    @pytest.mark.parametrize(("name", "count"), [("py", 9), ("ts", 10), ("css", 13), ("sh", 14), ("data", 14)])
     def test_each_narrow_profile_discloses_the_rest_of_the_registry(self, name, count):
         assert len(profiles.does_not_establish(name)) == count
 
@@ -98,7 +100,7 @@ class TestTheDisclosureIsPrintedWhereTheConsumerReadsIt:
 
     def test_the_disclosure_names_how_many_gates_did_not_run(self):
         out, _, _ = _run("py")
-        assert "7 gates not run" in out
+        assert "9 gates not run" in out
 
     def test_the_disclosure_points_at_the_profile_that_would_establish_them(self):
         out, _, _ = _run("py")

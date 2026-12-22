@@ -1,5 +1,16 @@
-/* Shared Baxter-first chat look. Used by StudioChat, CopilotDock, Triage,
-   Ticket Studio, Home, and the main /chat page. */
+/*
+ * Shared Baxter-first chat look. Used by StudioChat, CopilotDock, Triage,
+ * Ticket Studio, Home, and the main /chat page.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: the chat look is layered
+ * gradients and a width budget, and neither is a value. The surface is three
+ * `radial-gradient`s composited over `--canvas-ink` with their own geometry —
+ * a token holds a colour, not a 900px-by-420px ellipse at 50% -20% — and the
+ * reading measure is a relationship between the surface's own width and the
+ * bubble inside it, which is why `--lg-chat-avatar-gutter` and
+ * `--lg-chat-walker-size` are declared here as stylesheet-locals rather than
+ * promoted into the token file where nothing else could use them.
+ */
 
 .lg-chat-surface {
   background:

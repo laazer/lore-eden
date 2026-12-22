@@ -24,6 +24,18 @@ costs you:
   because applications want it, not because it is foundational. A test asserts
   that no primitive's build output reaches an adapter's, so the tier is
   enforced rather than conventional.
+- an **internal** directory is the package's own plumbing. Exporting it would
+  turn every helper inside it into something a consumer can pin, so it has no
+  subpath at all.
+
+**That is the admission rule for this shared location, and it has exactly one
+home.** The sentences above are the prose; [`src/surface.ts`](src/surface.ts) is
+the single enumeration that decides which directory is which, and the layering
+gate reads its tiers from that file rather than restating them. There is no
+second manifest — `.lore-eden-gates.json` carries no shared-versus-feature
+directory list, and a test asserts it never gains one. A gate list that existed
+in four places had already drifted once in this repository; a tier list is the
+same mistake one layer over.
 
 | Subpath | Tier | What it is |
 | --- | --- | --- |
@@ -51,6 +63,56 @@ The root `.` is **not** a barrel over the package: it resolves to `./tokens`
 plus `./theme` and nothing else. Every other area is reached by its own
 subpath. `src/util/` is internal — the package's own ids, errors and
 formatting helpers — and has no subpath.
+
+### The primitives are owned, not wrapped and not rented
+
+Every primitive in here is **editable source in this repository**. There is no
+facade over a third-party primitive set and no opaque dependency underneath one:
+a primitive layer is strategic to own, so it is owned.
+
+What is *not* strategic to author is unstyled behaviour — a focus trap, an
+outside-dismiss, anchored positioning, a menu's keyboard model. Those live once,
+in [`src/hooks/`](src/hooks), and a component that renders a dismissible overlay
+**reaches them** rather than wiring its own `keydown`, `focus` or outside-click.
+A test enumerates every `.tsx` that renders one and asserts it, in both
+directions: an overlay reaching no shared hook is a finding, and so is one that
+reaches a hook and wires a document listener beside it.
+
+### Tokens: one value, one origin, one job
+
+Every custom property under `src/` has a declared origin. `owned` is a literal
+value in [`src/tokens/specs.ts`](src/tokens/specs.ts); `derived` is
+`var(--host-x, <our fallback>)`, the hook a consumer may set — `--fs-root` is the
+only one; `local` is declared and consumed inside a single stylesheet, `--lg-`
+prefixed and never global. A bare `var()` naming none of the three is invalid at
+computed-value time and is dropped with no console message, so a test matches
+every reference to an origin.
+
+Each entry also states its `job` and the jobs it may not do, and where a use is
+forbidden for a measured reason it carries the number — `--faint` is 2.81:1 over
+`--bg`, which is what makes "not for text that carries meaning" a fact rather
+than a preference. No gate reads that prose: whether a sentence is *true* stays
+a reviewer's judgement.
+
+The six type steps hang off `--fs-root`, each flooring at the size it was drawn
+at. A host that raises `--host-font-size` raises all six; a host that lowers it
+changes nothing. `--fs-micro` at 10px is the floor for anything functional, and
+no stylesheet here declares a size below it.
+
+### The zero-importer allowlist
+
+`gates/lore_eden_gates/primitive_census_allowlist.json`, in this repository
+rather than in the published package, records every primitive this package publishes that nothing inside it imports,
+measured at the commit that introduced the list. It exists because a primitive
+nobody imports is not a primitive, it is a file — and the reason this one is not
+empty is written in the record: **no product app exists in this repository
+yet**, so a component published for an application to mount has nowhere to be
+mounted.
+
+The list **may only shrink**. The census gate fails when a new zero-importer
+primitive appears without a consumer, and fails when the list grows — adding a
+name instead of adding a consumer is the move it exists to refuse. Nothing is
+deleted to satisfy it: an entry on the list is clean.
 
 Stylesheets ship beside the JavaScript rather than inside it, so no consumer
 configures a CSS transform. Import `@lore-eden/ui/styles.css` for everything,

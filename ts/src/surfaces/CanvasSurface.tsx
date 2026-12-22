@@ -467,7 +467,7 @@ export function CanvasSurface({
           alignItems: "center",
           gap: 6,
           padding: "4px 8px",
-          borderBottom: "1px solid var(--bd)",
+          borderBottom: "1px solid var(--border)",
         }}
       >
         <button

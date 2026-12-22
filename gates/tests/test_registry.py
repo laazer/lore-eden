@@ -21,9 +21,11 @@ from gate_contract import SYNTHETIC_LANGUAGE, synthetic_gate
 from registry import GATES, RUNNER_NODE, RUNNER_PYTHON, Gate, gate
 from repo_paths import PACKAGE_DIR
 
-#: Read out of `MANAGED_GATES` at 0ca9586, before it moved into the registry.
-#: Thirteen, not the plan's fourteen — a count written from the plan would have
-#: been wrong on arrival.
+#: Read out of `MANAGED_GATES` at 0ca9586, before it moved into the registry —
+#: thirteen, not the plan's fourteen, because a count written from the plan
+#: would have been wrong on arrival. Fifteen since lor-what-new-110 added the
+#: layering and primitive-census gates, which grade `.ts`/`.tsx` and therefore
+#: belong to the `ts` profile.
 EXPECTED_KEYS = (
     "lore-eden-py-organization",
     "lore-eden-py-silent-except",
@@ -32,6 +34,8 @@ EXPECTED_KEYS = (
     "lore-eden-ts-organization",
     "lore-eden-ts-silent-failures",
     "lore-eden-ts-ux-states",
+    "lore-eden-ts-layering",
+    "lore-eden-ts-primitive-census",
     "lore-eden-css-organization",
     "lore-eden-css-motion",
     "lore-eden-sh-shellcheck",
@@ -53,6 +57,8 @@ EXPECTED_LANGUAGES = {
     "lore-eden-ts-organization": "typescript",
     "lore-eden-ts-silent-failures": "typescript",
     "lore-eden-ts-ux-states": "typescript",
+    "lore-eden-ts-layering": "typescript",
+    "lore-eden-ts-primitive-census": "typescript",
     "lore-eden-css-organization": "css",
     "lore-eden-css-motion": "css",
     "lore-eden-sh-shellcheck": "shell",
@@ -73,10 +79,10 @@ EXPECTED_SUFFIXES = {
 #: select zero gates — which D5/D6 make a refusal. A profile that can only
 #: refuse is not a profile.
 EXPECTED_PROFILE_SIZES = {
-    "full": 13,
-    "precommit": 13,
+    "full": 15,
+    "precommit": 15,
     "py": 6,
-    "ts": 3,
+    "ts": 5,
     "css": 2,
     "sh": 1,
     "data": 1,
@@ -84,7 +90,7 @@ EXPECTED_PROFILE_SIZES = {
 
 
 class TestTheRegistryDescribesTheGatesThatShip:
-    def test_it_holds_the_thirteen_managed_gates_in_order(self):
+    def test_it_holds_every_shipped_gate_in_order(self):
         assert tuple(entry.key for entry in GATES) == EXPECTED_KEYS
 
     def test_every_script_names_a_file_the_package_actually_contains(self):
@@ -187,6 +193,8 @@ class TestProfileMembershipIsComputedFromTheLanguage:
             "lore-eden-ts-organization",
             "lore-eden-ts-silent-failures",
             "lore-eden-ts-ux-states",
+            "lore-eden-ts-layering",
+            "lore-eden-ts-primitive-census",
         }
         assert {entry.key for entry in profiles.gates_for("css")} == {
             "lore-eden-css-organization",

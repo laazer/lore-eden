@@ -70,7 +70,7 @@ class TestListAndRunRenderTheSamePlan:
         assert "full" in rendered
         assert "ci" in rendered
         assert "linux" in rendered
-        assert "13 gates" in rendered
+        assert "15 gates" in rendered
 
     def test_the_rendering_names_every_excluded_gate_and_why(self):
         """A gate selected out must be visible in the plan. Silently printing a

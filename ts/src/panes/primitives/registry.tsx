@@ -19,6 +19,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 
+import '../paneChrome.css';
 import { PaneSizeContext, paneTierFor, type PaneSize } from '../paneSize';
 import { PrimitiveErrorBoundary } from './PrimitiveErrorBoundary';
 import type { ContainerKind, RegisteredPrimitive, SettingsField, ViewContainer } from './types';
@@ -268,6 +269,13 @@ export function ContainerPrimitiveHost({
   return (
     <div
       ref={setNode}
+      // `.pane-shell` is the containment context the primitive's own
+      // `@container` queries resolve against. Declared on this element and
+      // nowhere else: it is the one node whose width `usePaneMeasurement`
+      // already reports, so the CSS vocabulary and the ResizeObserver
+      // vocabulary describe the same box rather than two boxes that usually
+      // agree.
+      className="pane-shell"
       data-container-id={containerId}
       data-primitive-id={entry.id}
       // The tier as an attribute as well as a context value, so a primitive can

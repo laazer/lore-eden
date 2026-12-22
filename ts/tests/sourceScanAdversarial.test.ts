@@ -152,9 +152,18 @@ describe('an absolute font-size is found however it is spelled (AC4, AC12)', () 
 
   it('control: the hardened pattern still measures this tree the same way', () => {
     // Widening a pattern that feeds a ratchet is how a burn-down silently
-    // rises. None of the three spellings above is live at c531dee, so the
-    // measured count must not have moved: 43 across exactly four stylesheets.
-    expect(fontSizeLiterals().length).toBe(43);
+    // rises. None of the three spellings above is live here, so the measured
+    // count may only move for a reason somebody wrote down.
+    //
+    // It was 43 at c531dee51fd1 and it is 40, and the three that went are the
+    // three AC12 names by line — paneChrome.css:101, :132 and :199, all 9.5px
+    // mono, all now `font-size: var(--fs-micro)`. Those three literals were
+    // simultaneously AC4's count and AC12's violations, so raising them to the
+    // floor necessarily lowers the count; that is the direction the ratchet
+    // allows. Both numbers are stated so this stays a control: a widened
+    // pattern raises the figure, and only a conversion lowers it.
+    expect(fontSizeLiterals().length).toBe(40);
+    expect(fontSizeLiterals().filter((literal) => literal.value < 10)).toEqual([]);
   });
 });
 

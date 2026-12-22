@@ -549,8 +549,8 @@ class TestTheWithheldTitlesCanBeReadBackOutOfTheOutput:
     """AC12 attributes a remedy to a title by position. That is only decidable
     if a reader can see where one title ends and the next begins."""
 
-    def test_the_fixture_withholds_the_eleven_gates_css_does_not_run(self, narrow):
-        assert len(profiles.does_not_establish("css")) == 11
+    def test_the_fixture_withholds_the_thirteen_gates_css_does_not_run(self, narrow):
+        assert len(profiles.does_not_establish("css")) == 13
 
     def test_some_separator_recovers_every_withheld_title_whole(self, narrow):
         """RED at `a19cfc7`. The disclosure joins on ``", "`` and

@@ -1,10 +1,10 @@
 /**
  * Design tokens, defined once.
  *
- * Every token is one entry carrying both its CSS custom-property name and its
- * value. The four views callers actually use — `tokens`, `cssVars`,
- * `cssProperties`, `cssVar()` — are derived from that entry rather than
- * maintained beside it.
+ * Every token is one entry carrying its CSS custom-property name, its value,
+ * where that value comes from, and what the token is and is not for. The four
+ * views callers actually use — `tokens`, `cssVars`, `cssProperties`,
+ * `cssVar()` — are derived from that entry rather than maintained beside it.
  *
  * That is the one structural change made during extraction, and it was not
  * cosmetic. The source kept those four as parallel hand-written lists, and they
@@ -14,14 +14,63 @@
  * a variable anything defines, so the declaration using it was silently dropped.
  * Deriving the views makes that class of disagreement impossible to write.
  *
- * CSS names and values are carried over unchanged: they are the contract with
- * any stylesheet that references them.
+ * ## `origin` — where a value comes from
+ *
+ * Two origins here, and a third that deliberately lives outside this file:
+ *
+ * - `owned`   — a literal value we control. Every entry but one.
+ * - `derived` — `var(--host-x, <our fallback>)`: the one hook a consumer is
+ *               meant to reach in. `--fs-root` is the only one, and the
+ *               fallback is what renders when nobody sets it.
+ * - `local`   — declared and consumed inside a single stylesheet, `--lg-`
+ *               prefixed, never global. `--lg-chat-avatar-gutter` and
+ *               `--lg-chat-walker-size` are the two, and they stay in
+ *               `ChatLook.css`. Dragging them in here to satisfy the origin
+ *               rule is exactly what the third origin exists to prevent.
+ *
+ * A bare `var(--x)` naming nothing in any of the three is invalid at
+ * computed-value time and is dropped, with no console message — which is how
+ * `var(--bd)` sat in three surfaces rendering a transparent splitter and two
+ * borders of `medium none currentcolor`.
+ *
+ * ## `job` and `notFor` — what a token is for, and what it is not
+ *
+ * Both are prose and **no gate reads them**: whether a sentence is true stays a
+ * reviewer's judgement. What is mechanical is that both are present, that
+ * neither restates the other, and that where a use is forbidden for a *measured*
+ * reason the entry carries the number that makes the misuse a defect —
+ * `--faint`'s 2.81:1 over `--bg` being the case that needs one.
+ *
+ * ## The type scale hangs off one root
+ *
+ * The six steps are `max(<floor>, calc(var(--fs-root) <offset>))`, so a host
+ * that raises `--host-font-size` raises all six and a host that lowers it
+ * changes nothing — the floors are the sizes the kit was drawn at. With no
+ * `--host-font-size` set every step resolves to the exact absolute value it
+ * held before the switch, which is what makes it a no-op rather than a restyle.
+ *
+ * CSS names are carried over unchanged: they are the contract with any
+ * stylesheet that references them.
  */
 
-/** One token: the CSS custom property it defines, and its default value. */
+/**
+ * Where a token's value comes from.
+ *
+ * `local` is absent on purpose: a stylesheet-local property is not in this
+ * table, and an enum member for it would invite one in.
+ */
+export type TokenOrigin = "owned" | "derived";
+
+/** One token: the custom property it defines, its value, and what it is for. */
 export interface TokenSpec {
   readonly css: string;
   readonly value: string;
+  /** `owned` for a literal we control, `derived` for a `var(--host-x, …)` hook. */
+  readonly origin: TokenOrigin;
+  /** What this token is for, in a sentence. */
+  readonly job: string;
+  /** The jobs it may not do, with the figure that makes a misuse a defect. */
+  readonly notFor: string;
 }
 
 const define = <K extends string>(specs: Record<K, TokenSpec>): Record<K, TokenSpec> => specs;
@@ -29,102 +78,428 @@ const define = <K extends string>(specs: Record<K, TokenSpec>): Record<K, TokenS
 // ── Brand purple — chrome and canvas depth ────────────────────────────
 
 const brandPurpleSpecs = define({
-  purpleHeader: { css: "--purple-header", value: "#2c1d4b" },
-  purple900: { css: "--purple-900", value: "#1a1130" },
-  purple800: { css: "--purple-800", value: "#241a44" },
-  canvasInk: { css: "--canvas-ink", value: "#141019" },
+  purpleHeader: {
+    css: "--purple-header",
+    value: "#2c1d4b",
+    origin: "owned",
+    job: "The brand band behind a page header.",
+    notFor: "Any surface that holds body text; pair it with --text only on chrome.",
+  },
+  purple900: {
+    css: "--purple-900",
+    value: "#1a1130",
+    origin: "owned",
+    job: "The deepest brand step, for chrome sitting under everything else.",
+    notFor: "A content surface — use --bg, which is neutral and not branded.",
+  },
+  purple800: {
+    css: "--purple-800",
+    value: "#241a44",
+    origin: "owned",
+    job: "The brand step one above --purple-900, for a raised chrome element.",
+    notFor: "A hover state on a neutral surface; that is --surface-2.",
+  },
+  canvasInk: {
+    css: "--canvas-ink",
+    value: "#141019",
+    origin: "owned",
+    job: "The infinite canvas behind positioned items.",
+    notFor: "A pane or a card; a canvas reads as depth, a pane reads as a surface.",
+  },
 });
 
 // ── Neutral surfaces — content and hub ────────────────────────────────
 
 const surfacesSpecs = define({
-  bg: { css: "--bg", value: "#18171d" },
-  bg2: { css: "--bg-2", value: "#1d1c23" },
-  surface: { css: "--surface", value: "#242430" },
-  surface2: { css: "--surface-2", value: "#2b2a37" },
-  chrome: { css: "--chrome", value: "#1c1a27" },
-  chrome2: { css: "--chrome-2", value: "#1c1631" },
+  bg: {
+    css: "--bg",
+    value: "#18171d",
+    origin: "owned",
+    job: "The page behind every neutral surface.",
+    notFor: "A card or a panel, which must be distinguishable from the page under it.",
+  },
+  bg2: {
+    css: "--bg-2",
+    value: "#1d1c23",
+    origin: "owned",
+    job: "A recessed region of the page — a well, a gutter, a track.",
+    notFor: "Anything raised; a raised thing is --surface and carries a border.",
+  },
+  surface: {
+    css: "--surface",
+    value: "#242430",
+    origin: "owned",
+    job: "A card, a panel or a menu raised off the page.",
+    notFor: "The page itself, and not a hover state — hover is --surface-2.",
+  },
+  surface2: {
+    css: "--surface-2",
+    value: "#2b2a37",
+    origin: "owned",
+    job: "The hover and selected step above --surface.",
+    notFor: "A resting surface; two resting levels read as a rendering mistake.",
+  },
+  chrome: {
+    css: "--chrome",
+    value: "#1c1a27",
+    origin: "owned",
+    job: "Application chrome — the rail, the status bar, a pane header.",
+    notFor: "Content. Chrome and content differing is how a reader tells them apart.",
+  },
+  chrome2: {
+    css: "--chrome-2",
+    value: "#1c1631",
+    origin: "owned",
+    job: "The brand-tinted chrome step, for chrome adjacent to the brand band.",
+    notFor: "A neutral region; its purple cast is visible against --chrome.",
+  },
 });
 
 // ── Lines ─────────────────────────────────────────────────────────────
 
 const linesSpecs = define({
-  border: { css: "--border", value: "rgba(139,123,216,.18)" },
-  border2: { css: "--border-2", value: "rgba(139,123,216,.32)" },
+  border: {
+    css: "--border",
+    value: "rgba(139,123,216,.18)",
+    origin: "owned",
+    job: "Every resting border, divider and separator rule.",
+    notFor: "Text or an icon: at .18 alpha it is a line, not a legible mark.",
+  },
+  border2: {
+    css: "--border-2",
+    value: "rgba(139,123,216,.32)",
+    origin: "owned",
+    job: "The emphasised border — hover, focus-within, or a selected edge.",
+    notFor: "A focus ring, which is --accent so it reads as the one focused thing.",
+  },
 });
 
 // ── Accent ────────────────────────────────────────────────────────────
 
 const accentSpecs = define({
-  accent: { css: "--accent", value: "#34d77f" },
-  accentBright: { css: "--accent-bright", value: "#4ee592" },
-  accentDeep: { css: "--accent-deep", value: "#1f9d5a" },
+  accent: {
+    css: "--accent",
+    value: "#34d77f",
+    origin: "owned",
+    job: "The one action a surface wants, and the focus ring.",
+    notFor: "Decoration. An accent on everything marks nothing.",
+  },
+  accentBright: {
+    css: "--accent-bright",
+    value: "#4ee592",
+    origin: "owned",
+    job: "The hover step above --accent, and a glow's own colour.",
+    notFor: "A resting action; the resting step is --accent.",
+  },
+  accentDeep: {
+    css: "--accent-deep",
+    value: "#1f9d5a",
+    origin: "owned",
+    job: "The pressed step below --accent, and an accent border.",
+    notFor: "Text on --bg: it is the darkest accent step and the least legible.",
+  },
 });
 
 // ── Status semantics ──────────────────────────────────────────────────
 
 const statusSpecs = define({
-  ok: { css: "--ok", value: "#34d77f" },
-  info: { css: "--info", value: "#4b9bff" },
-  warn: { css: "--warn", value: "#f2b342" },
-  crit: { css: "--crit", value: "#ff5a6a" },
+  ok: {
+    css: "--ok",
+    value: "#34d77f",
+    origin: "owned",
+    job: "A state that succeeded, is healthy, or is running normally.",
+    notFor: "An action. It shares a value with --accent and means something else.",
+  },
+  info: {
+    css: "--info",
+    value: "#4b9bff",
+    origin: "owned",
+    job: "A state that is neutral news — queued, pending, informational.",
+    notFor: "A link, which this kit draws with --accent and an underline.",
+  },
+  warn: {
+    css: "--warn",
+    value: "#f2b342",
+    origin: "owned",
+    job: "A state that needs attention but has not failed.",
+    notFor: "A failure. A reader who cannot tell warn from crit acts on neither.",
+  },
+  crit: {
+    css: "--crit",
+    value: "#ff5a6a",
+    origin: "owned",
+    job: "A state that failed, blocked, or needs a person now.",
+    notFor: "Emphasis of any kind; red that means nothing devalues red that does.",
+  },
 });
 
 // ── Text ──────────────────────────────────────────────────────────────
 
 const textSpecs = define({
-  text: { css: "--text", value: "#ece9f7" },
-  dim: { css: "--dim", value: "rgba(236,233,247,.56)" },
-  faint: { css: "--faint", value: "rgba(236,233,247,.34)" },
-  onAccent: { css: "--on-accent", value: "#0a0712" },
+  text: {
+    css: "--text",
+    value: "#ece9f7",
+    origin: "owned",
+    job: "Body text and anything a reader is meant to read.",
+    notFor: "A border or a divider — it is 14.90:1 on --bg and reads as a bar.",
+  },
+  dim: {
+    css: "--dim",
+    value: "rgba(236,233,247,.56)",
+    origin: "owned",
+    job: "Secondary text: a caption, a timestamp, a supporting line.",
+    notFor: "A long passage; at 5.42:1 on --bg it clears AA and still tires.",
+  },
+  faint: {
+    css: "--faint",
+    value: "rgba(236,233,247,.34)",
+    origin: "owned",
+    job: "A hint, a placeholder, or a disabled label nobody has to read.",
+    notFor: "Text that carries meaning: it is 2.81:1 on --bg, under AA's 4.5:1 and under the 3:1 even large text needs.",
+  },
+  onAccent: {
+    css: "--on-accent",
+    value: "#0a0712",
+    origin: "owned",
+    job: "Text and icons drawn on an --accent fill.",
+    notFor: "Anything on --bg; it is near-black and vanishes there.",
+  },
 });
 
 // ── Typography ────────────────────────────────────────────────────────
+//
+// `--fs-root` is the only derived token in the table: it is the host's hook,
+// and every step is computed from it. Each step floors at the absolute value it
+// held before the switch, so a host that sets nothing renders byte-identically
+// and a host that lowers the root changes nothing at all.
+//
+//   --fs-root     var(--host-font-size, 13.5px)
+//   --fs-display  floor 34    offset +20.5
+//   --fs-h1       floor 22    offset  +8.5
+//   --fs-h2       floor 16    offset  +2.5
+//   --fs-body     floor 13.5  offset     0
+//   --fs-label    floor 11.5  offset  -2
+//   --fs-micro    floor 10    offset  -3.5
 
 const typographySpecs = define({
-  fontUi: { css: "--font-ui", value: "'IBM Plex Sans', system-ui, sans-serif" },
-  fontMono: { css: "--font-mono", value: "'JetBrains Mono', ui-monospace, monospace" },
-  fontDisplay: { css: "--font-display", value: "'Fredoka', 'Sora', sans-serif" },
-  fsDisplay: { css: "--fs-display", value: "34px" },
-  fsH1: { css: "--fs-h1", value: "22px" },
-  fsH2: { css: "--fs-h2", value: "16px" },
-  fsBody: { css: "--fs-body", value: "13.5px" },
-  fsLabel: { css: "--fs-label", value: "11.5px" },
-  fsMicro: { css: "--fs-micro", value: "10px" },
-  fwReg: { css: "--fw-reg", value: "400" },
-  fwMed: { css: "--fw-med", value: "500" },
-  fwSemi: { css: "--fw-semi", value: "600" },
-  fwBold: { css: "--fw-bold", value: "700" },
+  fontUi: {
+    css: "--font-ui",
+    value: "'IBM Plex Sans', system-ui, sans-serif",
+    origin: "owned",
+    job: "Every interface string: labels, body copy, buttons, menus.",
+    notFor: "A number a reader compares down a column; that is --font-mono.",
+  },
+  fontMono: {
+    css: "--font-mono",
+    value: "'JetBrains Mono', ui-monospace, monospace",
+    origin: "owned",
+    job: "Identifiers, shas, paths, logs and aligned figures.",
+    notFor: "Prose. A monospaced sentence reads as output, not as writing.",
+  },
+  fontDisplay: {
+    css: "--font-display",
+    value: "'Fredoka', 'Sora', sans-serif",
+    origin: "owned",
+    job: "The product wordmark and a single display heading.",
+    notFor: "Anything repeated; it is a voice, not a text face.",
+  },
+  fsRoot: {
+    css: "--fs-root",
+    value: "var(--host-font-size, 13.5px)",
+    origin: "derived",
+    job: "The one size a consumer may set, which every step is computed from.",
+    notFor: "A declaration of its own — read a step, never the root directly.",
+  },
+  fsDisplay: {
+    css: "--fs-display",
+    value: "max(34px, calc(var(--fs-root) + 20.5px))",
+    origin: "owned",
+    job: "One display string per view — a wordmark or a landing title.",
+    notFor: "A section heading, which is --fs-h1 and has no call sites to spare.",
+  },
+  fsH1: {
+    css: "--fs-h1",
+    value: "max(22px, calc(var(--fs-root) + 8.5px))",
+    origin: "owned",
+    job: "The title of a view or a dialog.",
+    notFor: "A pane header: a pane is a region of a view, not a view.",
+  },
+  fsH2: {
+    css: "--fs-h2",
+    value: "max(16px, calc(var(--fs-root) + 2.5px))",
+    origin: "owned",
+    job: "A section heading inside a view, and a pane title.",
+    notFor: "Emphasised body text, which is --fs-body at --fw-semi.",
+  },
+  fsBody: {
+    css: "--fs-body",
+    value: "max(13.5px, calc(var(--fs-root)))",
+    origin: "owned",
+    job: "Body text, control labels, menu rows — the default size.",
+    notFor: "A dense table of figures, where --fs-label is the intended step.",
+  },
+  fsLabel: {
+    css: "--fs-label",
+    value: "max(11.5px, calc(var(--fs-root) - 2px))",
+    origin: "owned",
+    job: "A field label, a chip, a compact control, a table cell.",
+    notFor: "A paragraph; below --fs-body a line of prose stops being read.",
+  },
+  fsMicro: {
+    css: "--fs-micro",
+    value: "max(10px, calc(var(--fs-root) - 3.5px))",
+    origin: "owned",
+    job: "The floor for anything functional: an eyebrow, a legend, a category.",
+    notFor: "Anything below it — 10px is the smallest size this kit draws, so a declaration under it is a defect rather than a tighter variant.",
+  },
+  fwReg: {
+    css: "--fw-reg",
+    value: "400",
+    origin: "owned",
+    job: "The resting weight of all body text.",
+    notFor: "A heading, which needs --fw-semi to separate from the text under it.",
+  },
+  fwMed: {
+    css: "--fw-med",
+    value: "500",
+    origin: "owned",
+    job: "A control label and a table header — one step of emphasis.",
+    notFor: "A whole paragraph; emphasis everywhere is emphasis nowhere.",
+  },
+  fwSemi: {
+    css: "--fw-semi",
+    value: "600",
+    origin: "owned",
+    job: "Headings, and the one word in a row that carries it.",
+    notFor: "Body copy at --fs-micro, where the weight closes the counters.",
+  },
+  fwBold: {
+    css: "--fw-bold",
+    value: "700",
+    origin: "owned",
+    job: "A numeric readout or a status word that has to be seen first.",
+    notFor: "A heading — this kit's headings are --fw-semi, and both is shouting.",
+  },
 });
 
 // ── Spacing — 4px base grid, 7 stops ──────────────────────────────────
 
 const spacingSpecs = define({
-  sp1: { css: "--sp-1", value: "4px" },
-  sp2: { css: "--sp-2", value: "8px" },
-  sp3: { css: "--sp-3", value: "12px" },
-  sp4: { css: "--sp-4", value: "16px" },
-  sp5: { css: "--sp-5", value: "24px" },
-  sp6: { css: "--sp-6", value: "32px" },
-  sp7: { css: "--sp-7", value: "48px" },
+  sp1: {
+    css: "--sp-1",
+    value: "4px",
+    origin: "owned",
+    job: "The gap between a label and the thing it labels.",
+    notFor: "Padding inside a control, which needs --sp-2 to stay tappable.",
+  },
+  sp2: {
+    css: "--sp-2",
+    value: "8px",
+    origin: "owned",
+    job: "Padding inside a compact control, and the gap between siblings.",
+    notFor: "The gap between two sections, which reads as one section at 8px.",
+  },
+  sp3: {
+    css: "--sp-3",
+    value: "12px",
+    origin: "owned",
+    job: "Padding inside a card or a pane body.",
+    notFor: "A row gap inside a dense list; that is --sp-1 or --sp-2.",
+  },
+  sp4: {
+    css: "--sp-4",
+    value: "16px",
+    origin: "owned",
+    job: "The gap between two groups inside one surface.",
+    notFor: "Padding inside a compact control, which it swallows entirely.",
+  },
+  sp5: {
+    css: "--sp-5",
+    value: "24px",
+    origin: "owned",
+    job: "The gap between two sections of a view.",
+    notFor: "Anything inside a pane, where it costs a row of content.",
+  },
+  sp6: {
+    css: "--sp-6",
+    value: "32px",
+    origin: "owned",
+    job: "The outer margin of a full-width view.",
+    notFor: "A pane, which can be 340px wide and has none to give.",
+  },
+  sp7: {
+    css: "--sp-7",
+    value: "48px",
+    origin: "owned",
+    job: "The vertical space around an empty state or a landing block.",
+    notFor: "Any repeated element; at 48px a list becomes a scroll.",
+  },
 });
 
 // ── Radius ────────────────────────────────────────────────────────────
 
 const radiusSpecs = define({
-  rSm: { css: "--r-sm", value: "6px" },
-  rMd: { css: "--r-md", value: "10px" },
-  rLg: { css: "--r-lg", value: "14px" },
-  rXl: { css: "--r-xl", value: "18px" },
-  rPill: { css: "--r-pill", value: "999px" },
+  rSm: {
+    css: "--r-sm",
+    value: "6px",
+    origin: "owned",
+    job: "A chip, a tag, an inline badge.",
+    notFor: "A dialog, where a small radius reads as an unstyled box.",
+  },
+  rMd: {
+    css: "--r-md",
+    value: "10px",
+    origin: "owned",
+    job: "Buttons, inputs and menu panels — the default radius.",
+    notFor: "A pill control; a half-rounded pill reads as a rendering bug.",
+  },
+  rLg: {
+    css: "--r-lg",
+    value: "14px",
+    origin: "owned",
+    job: "A card, a pane shell, a surface that holds other surfaces.",
+    notFor: "An input inside that card, which would echo the container's curve.",
+  },
+  rXl: {
+    css: "--r-xl",
+    value: "18px",
+    origin: "owned",
+    job: "A dialog or a sheet — the largest rounded container.",
+    notFor: "Anything nested, where the curve no longer reads as the same shape.",
+  },
+  rPill: {
+    css: "--r-pill",
+    value: "999px",
+    origin: "owned",
+    job: "A toggle, a segmented control, a status pill.",
+    notFor: "A rectangle taller than it is wide, which becomes a lozenge.",
+  },
 });
 
 // ── Shadows ───────────────────────────────────────────────────────────
 
 const shadowsSpecs = define({
-  shCard: { css: "--sh-card", value: "0 4px 16px -4px rgba(0,0,0,.5)" },
-  shFloat: { css: "--sh-float", value: "0 20px 54px -14px rgba(0,0,0,.66)" },
-  glowAccent: { css: "--glow-accent", value: "0 0 18px -2px var(--accent)" },
+  shCard: {
+    css: "--sh-card",
+    value: "0 4px 16px -4px rgba(0,0,0,.5)",
+    origin: "owned",
+    job: "A card or a pane lifted one step off the page.",
+    notFor: "A floating panel, which needs --sh-float to read as above the page.",
+  },
+  shFloat: {
+    css: "--sh-float",
+    value: "0 20px 54px -14px rgba(0,0,0,.66)",
+    origin: "owned",
+    job: "A menu, a dialog or a tooltip floating over the page.",
+    notFor: "A resting card, where it reads as a panel that failed to close.",
+  },
+  glowAccent: {
+    css: "--glow-accent",
+    value: "0 0 18px -2px var(--accent)",
+    origin: "owned",
+    job: "The one element the operator is being pointed at right now.",
+    notFor: "A focus ring; a glow is a state, a ring is where the keyboard is.",
+  },
 });
 
 // ── Motion ────────────────────────────────────────────────────────────
@@ -141,12 +516,48 @@ const shadowsSpecs = define({
 // a held frame and loops stop.
 
 const motionSpecs = define({
-  easeOut: { css: "--ease-out", value: "cubic-bezier(.4, 0, .2, 1)" },
-  easeSpring: { css: "--ease-spring", value: "cubic-bezier(.34, 1.12, .4, 1)" },
-  tFast: { css: "--t-fast", value: ".12s" },
-  tMed: { css: "--t-med", value: ".2s" },
-  tSlow: { css: "--t-slow", value: ".3s" },
-  tStagger: { css: "--t-stagger", value: ".04s" },
+  easeOut: {
+    css: "--ease-out",
+    value: "cubic-bezier(.4, 0, .2, 1)",
+    origin: "owned",
+    job: "Anything entering or changing: it decelerates into its resting place.",
+    notFor: "A loop, where a decelerating curve reads as a stutter.",
+  },
+  easeSpring: {
+    css: "--ease-spring",
+    value: "cubic-bezier(.34, 1.12, .4, 1)",
+    origin: "owned",
+    job: "One overshoot, on a thing the operator just created or toggled.",
+    notFor: "Anything that moves often; the overshoot is noise on the fifth view.",
+  },
+  tFast: {
+    css: "--t-fast",
+    value: ".12s",
+    origin: "owned",
+    job: "Hover, press and tooltip — a response to the pointer being there.",
+    notFor: "A panel entering, which at .12s reads as a flash rather than a move.",
+  },
+  tMed: {
+    css: "--t-med",
+    value: ".2s",
+    origin: "owned",
+    job: "A toggle, a dropdown, a toast entering, a modal leaving.",
+    notFor: "A hover, where a fifth of a second lags behind the pointer.",
+  },
+  tSlow: {
+    css: "--t-slow",
+    value: ".3s",
+    origin: "owned",
+    job: "A modal or a panel entering — the slowest this operator UI moves.",
+    notFor: "Anything leaving; an exit runs one step faster than its entrance.",
+  },
+  tStagger: {
+    css: "--t-stagger",
+    value: ".04s",
+    origin: "owned",
+    job: "The delay added per item so a list arrives in order.",
+    notFor: "A list past a dozen rows, where the total passes about 500ms.",
+  },
 });
 
 // ── The whole table ────────────────────────────────────────────────────────
@@ -171,6 +582,11 @@ export type TokenKey = keyof typeof tokenSpecs;
  * Light-mode overrides, keyed by token. Only tokens that differ from the dark
  * default appear — everything else is inherited, so a token added to the dark
  * table does not silently go missing in light.
+ *
+ * Values only: a theme block overrides what a token *is*, never what it is for.
+ * `job`, `notFor` and `origin` are properties of the token itself and are the
+ * same in both modes, which is why this stays a `Partial` of values rather than
+ * a second table.
  */
 export const lightTokenValues: Partial<Record<TokenKey, string>> = {
   purpleHeader: "#ece7f9",

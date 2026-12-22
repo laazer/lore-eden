@@ -5,6 +5,11 @@
  * this kit's tokens (its --txm/--tx/--txl/--bg3/--ac/--amb/--red map to
  * --dim/--text/--faint/--surface-2/--accent/--warn/--crit). The progress bar
  * shares the head, track and fill, and adds tones and an indeterminate band.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: a meter is a proportion drawn as a
+ * fill inside a track, and the indeterminate band is a keyframed translation
+ * across it. A percentage width and an animation are not values a token holds;
+ * the tones the fill switches between are tokens, and they are read as `var()`.
  */
 
 .le-meter,
