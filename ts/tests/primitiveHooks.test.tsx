@@ -7,7 +7,7 @@ import { usePrevious } from '../src/hooks/usePrevious';
 import { useThrottle } from '../src/hooks/useThrottle';
 import { useMousePosition } from '../src/hooks/useMousePosition';
 import { CheckpointProvider, useCheckpoints, type NavAdapter } from '../src/nav';
-import { TabView, TAB_DIVIDER, type TabEntry } from '../src/components/TabView';
+import { TabView, TAB_DIVIDER, type TabEntry } from '../src/controls/TabView';
 
 describe('usePrevious', () => {
   it('is undefined on the first render, then trails by one', () => {

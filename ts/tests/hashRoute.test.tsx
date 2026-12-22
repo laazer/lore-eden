@@ -5,7 +5,7 @@ import { act, render, renderHook, screen, waitFor } from '@testing-library/react
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import { buildHash, parseHash, safeDecode, useHashRoute } from '../src/hooks/useHashRoute';
-import * as kit from '../src';
+import * as hooks from '../src/hooks';
 
 /** Let jsdom dispatch the `hashchange` it queues as a task. */
 async function flushHashChange(): Promise<void> {
@@ -163,10 +163,14 @@ describe('useHashRoute', () => {
 });
 
 describe('the kit', () => {
-  it('exports both hooks from the barrel', () => {
-    expect(kit.useHashRoute).toBe(useHashRoute);
-    expect(typeof kit.usePersistedState).toBe('function');
-    expect(typeof kit.usePersistedBoolean).toBe('function');
+  // The assertion is unchanged: both hooks must reach a consumer through a
+  // barrel rather than a deep file path. The barrel moved — `src/index.ts` is
+  // now tokens and theme only, and `./hooks` is the subpath a consumer of
+  // these two imports — so the import moved with it.
+  it('exports both hooks from the hooks barrel', () => {
+    expect(hooks.useHashRoute).toBe(useHashRoute);
+    expect(typeof hooks.usePersistedState).toBe('function');
+    expect(typeof hooks.usePersistedBoolean).toBe('function');
   });
 
   it('reads window.location only in useHashRoute', () => {
