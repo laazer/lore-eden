@@ -1,29 +1,14 @@
 /**
- * lore-eden UI kit.
+ * The root entry of `@lore-eden/ui`: design tokens, and the provider that makes
+ * them available to a React tree as both CSS custom properties and resolved
+ * values.
  *
- * Design tokens, and the provider that makes them available to a React tree as
- * both CSS custom properties and resolved values.
+ * This is deliberately not a barrel over the package. Every other area has its
+ * own subpath — `@lore-eden/ui/panes`, `@lore-eden/ui/chat`, and so on, listed
+ * in `src/surface.ts` — so that importing one area does not make a consumer pay
+ * for the rest. A root barrel re-exporting everything would leave that cheap
+ * wrong option sitting beside the right one.
  */
 
 export * from './tokens';
 export * from './theme';
-export * from './layout';
-export * from './panes';
-export * from './surfaces';
-export * from './chat';
-export * from './flex';
-export * from './style';
-export * from './observable';
-export * from './collections';
-export * from './util';
-export * from './hooks';
-export * from './nav';
-export * from './query';
-export * from './controls';
-export * from './media';
-export * from './shell';
-export * from './sockets';
-export * from './menus';
-export { TabView, TAB_DIVIDER, reconcileSelection } from './components/TabView';
-export type { TabDefinition, TabEntry, TabViewProps } from './components/TabView';
-export * from './instances';

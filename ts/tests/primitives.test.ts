@@ -22,7 +22,7 @@ import {
   queriedOr,
   succeeded,
 } from '../src/query';
-import { reconcileSelection } from '../src/components/TabView';
+import { reconcileSelection } from '../src/controls/TabView';
 
 describe('Observable', () => {
   it('calls a subscriber once for an emission touching several of its channels', () => {
