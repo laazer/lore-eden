@@ -704,6 +704,71 @@ import { Field, TextInput, Button, Toast } from '@lore-eden/ui/controls';
 <Toast message="Saved" tone="ok" duration={4000} onDismiss={hide} />
 ```
 
+### Dialog
+
+`Dialog` is the shell every modal surface here is built out of, `ConfirmDialog`
+included. The point of it is that **the chrome is already yours**: a consumer
+writes layout and nothing else.
+
+Three things the shell renders, which a consumer stylesheet must not:
+
+- **The backdrop** — one scrim, `var(--scrim-tint)` over the page with
+  `var(--scrim-backdrop)` behind it, and a light value that differs.
+- **The elevation** — the panel's `var(--sh-float)`, the same lift a menu or a
+  tooltip gets.
+- **The pop-in** — entering on `var(--t-slow)`, leaving on `var(--t-med)`, both
+  as `scale(.97)` plus opacity and never a translate, because the panel is
+  centred by `transform`.
+
+```tsx
+<Dialog
+  open={editing}
+  title="Rename this pane"
+  subtitle="Everyone sharing the board sees the new name."
+  closeLabel="Close"
+  wide
+  footer={<><Button variant="ghost" onClick={close}>Cancel</Button><Button variant="primary" onClick={save}>Rename</Button></>}
+  onDismiss={close}
+>
+  <TextInput value={name} onChange={rename} />
+</Dialog>
+```
+
+Five things no prop turns off, because no prop for them exists: `role="dialog"`,
+`aria-modal="true"`, `aria-labelledby` from `title`, the focus trap and Escape.
+`onDismiss` is required — the shell never closes itself, it asks — and
+`dismissOnBackdropClick` (default `true`) is the one dismissal you can switch
+off. A backdrop press is read where the button went down, not where the click
+landed, so a text selection dragged out of the panel does not discard what was
+typed. The exit is a 200ms ghost: `aria-hidden`, `inert` and
+`pointer-events: none`, with focus already back on the opener before its first
+frame, and no ghost at all under `prefers-reduced-motion: reduce`.
+
+#### The one-line consumer header
+
+A stylesheet that styles a dialog panel opens with a header saying what it owns
+and what the shell supplies. A pointer counts, and one line is enough:
+
+```css
+/* Layout only — the scrim material comes from the shared <Dialog> backdrop. See dialog.css. */
+```
+
+The gate behind it is `css_organization_check.py`'s four dialog-chrome rules,
+which refuse a consumer's own `backdrop-filter`, a full-viewport background, an
+`animation` on a dialog selector, and a dialog-panel sheet with no such header.
+`ts/src/controls/dialog.css` is exempt from the first three by the
+`css-org: dialog-chrome-owner` marker in its own header, never by its filename.
+
+An overlay that genuinely needs a heavier sheet tints the shared value rather
+than minting a second one:
+
+```css
+background: color-mix(in srgb, black 20%, var(--scrim-tint));
+```
+
+Never a fresh `rgba()`. Ten distinct black-alpha scrims across eleven overlays
+is the measured cost of the other habit.
+
 ### A confirm step
 
 `ConfirmDialog` is the confirm-before-it-changes-what-others-see step, with an

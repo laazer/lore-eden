@@ -50,3 +50,12 @@ export const spacing = valuesOf(pick('sp1', 'sp2', 'sp3', 'sp4', 'sp5', 'sp6', '
 export const radius = valuesOf(pick('rSm', 'rMd', 'rLg', 'rXl', 'rPill'));
 export const shadows = valuesOf(pick('shCard', 'shFloat', 'glowAccent'));
 export const motion = valuesOf(pick('easeOut', 'easeSpring', 'tFast', 'tMed', 'tSlow', 'tStagger'));
+
+/**
+ * The scrim's material: the sheet between a modal surface and the page.
+ *
+ * Its own view because a blur is not a colour, a spacing, a radius, a shadow, a
+ * typography value or a motion value, and the union of these views has to equal
+ * the whole table.
+ */
+export const overlay = valuesOf(pick('scrimTint', 'scrimBackdrop'));

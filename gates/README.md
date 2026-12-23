@@ -591,7 +591,7 @@ globs named `.py`, `.ts` and `.tsx`, so a commit touching only stylesheets ran
 the whole pre-commit stage in under a tenth of a second and printed "no files
 for inspection" for each gate. That is a clean run over nothing at all.
 
-Five rules, diff-scoped like the rest:
+Rules, diff-scoped like the rest:
 
 | rule | what it catches |
 |---|---|
@@ -600,12 +600,59 @@ Five rules, diff-scoped like the rest:
 | `file-length` | over 600 lines, and only on net growth. |
 | `important` | `!important` without a waiver naming a third-party package — and the gate checks the package is a real dependency and not one of ours. |
 | `orphan` | a stylesheet nothing imports. |
+| `header-reason` | a stylesheet under the token-source tree that opens with no sentence saying why its styling cannot be expressed in tokens. |
+| `component-layout` | `@media (max-width: …)` in a component stylesheet. A published kit has no viewport of its own; `@container` asks the right question. |
 
 Waivers go on the offending line or the one above it:
 
 ```css
 color: #6fae8f;          /* css-org: allow-colour (matching a screenshot) */
 z-index: 9 !important;   /* css-org: allow-important (react-datepicker) */
+```
+
+### Dialog chrome: four rules a shell already answers
+
+Forty-odd hand-written modals across loregarden, blobert and loremaker each
+re-invented the scrim, the elevation and the entrance. The measurement is the
+argument rather than the taste: eleven fixed-position overlays in one of them
+carry **ten distinct** black-alpha scrims between them, no two the same sheet.
+So once a repository ships a dialog shell, a consumer stylesheet writes layout
+and nothing else:
+
+| rule | what it catches |
+|---|---|
+| 1 | `backdrop-filter` on any rule, `-webkit-` prefix included. The shell owns the blur. `backdrop-filter: none` is the escape hatch and is never a finding. |
+| 2 | a non-`transparent` background on a block that *also* sets `position: fixed` or `absolute` together with `inset: 0` — or all four offsets at zero. One block, both declarations. The value is read as a declaration, not as a colour, so `var(--scrim-tint)` is a second scrim exactly as `rgba(0, 0, 0, .5)` is. |
+| 3 | `animation` or `animation-name` on a selector naming a dialog (`dialog\|modal\|overlay\|sheet`, case-insensitive). Scoped by the selector: a rail whose keyframes happen to be called `modal-pop` is nobody's defect, and `animation: none` is what a reduced-motion block is made of. |
+| 4 | a stylesheet containing a dialog-panel selector that does not **open** with a header naming what it owns and what the shell supplies — ten words, and a reference to the shell (`<Dialog>`, or a pointer to another stylesheet by name). |
+
+These four grade **every** `.css` in scope, deliberately not only the
+token-source tree the way `header-reason` does: in a kit repository that tree
+holds every stylesheet there is, so a tree-scoped rule would be green by
+construction in exactly the repositories the rules exist for.
+
+Rule 4's one-line header, which is all it asks for:
+
+```css
+/* Layout only — the scrim material comes from the shared <Dialog> backdrop. See dialog.css. */
+```
+
+The shell's own stylesheet legitimately does all three of 1-3, and is exempt
+from them by a marker **in its header** — never by its filename, so renaming a
+consumer's sheet to `dialog.css` buys it nothing. The marker clears those three
+prohibitions and nothing else, rule 4 and `!important` included:
+
+```css
+/* css-org: dialog-chrome-owner — this sheet declares the scrim, the elevation
+   and both transitions of the shared <Dialog> on behalf of every consumer. */
+```
+
+Everywhere else, the waiver clears the block it is written in — and only that
+block, so a waived blur four lines above a hand-rolled scrim does not clear the
+scrim:
+
+```css
+inset: 0;  /* css-org: allow-dialog-chrome (a meter fill inside its own track) */
 ```
 
 `css_motion_check` grades the same files for motion. It is ported from

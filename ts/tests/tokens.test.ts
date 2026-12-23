@@ -16,6 +16,7 @@ import {
   lightCssProperties,
   lightTokenValues,
   motion,
+  overlay,
   radius,
   shadows,
   spacing,
@@ -30,7 +31,9 @@ const keys = Object.keys(tokenSpecs) as TokenKey[];
 
 describe('the table', () => {
   it('carries every token exactly once', () => {
-    expect(keys.length).toBe(58);
+    // 58 at fd026c2; the Dialog shell's `--scrim-tint` and `--scrim-backdrop`
+    // are the two that make it 60 (lor-what-new-67, R7's 7a).
+    expect(keys.length).toBe(60);
     expect(new Set(keys).size).toBe(keys.length);
   });
 
@@ -136,6 +139,11 @@ describe('category views', () => {
       ...Object.keys(radius),
       ...Object.keys(shadows),
       ...Object.keys(motion),
+      // A blur is not a colour, a spacing, a radius, a shadow, a typography
+      // value or a motion value, which is what forces a seventh view rather
+      // than a home in an existing one. The union must equal the whole table,
+      // so a new group needs an edit in BOTH `categories.ts` and here.
+      ...Object.keys(overlay),
     ]);
     expect(categorised.size).toBe(keys.length);
   });

@@ -263,3 +263,157 @@ describe('10px is the floor for anything functional (AC12)', () => {
     expect(specs).not.toMatch(/fsMicro[\s\S]{0,200}?["']11px["']/);
   });
 });
+
+// ── Dialog chrome: the in-repo half of R8's four gate rules ───────────
+//
+// `gates/tests/test_css_dialog_chrome_gate.py` proves the *detector* fires, by
+// planting consumer-shaped sheets. It cannot prove anything about this tree:
+// every `.css` here is the kit's own, and after lor-what-new-67 the only sheet
+// with dialog chrome in it is the shell's. So this block is the other half —
+// the tree complies — and R8's fixtures are the half that says the rule works.
+// A clean tree proves nothing about a detector, and a working detector proves
+// nothing about this tree.
+
+/** The shell's own sheet, which legitimately does all three of the prohibited things. */
+const DIALOG_SHELL = 'ts/src/controls/dialog.css';
+
+/** The marker a sheet declares to say it OWNS the dialog chrome, rather than copying it. */
+const OWNER_MARKER = 'css-org: dialog-chrome-owner';
+
+/**
+ * The per-line waiver, spelled as the gate's own markers are.
+ *
+ * Rule 2's false-positive surface is the widest of the four and this tree
+ * already supplies one: `ts/src/controls/meter.css:68-78` is
+ * `position: absolute; inset: 0; background: var(--accent)` — a meter fill
+ * inside its own relatively-positioned track, which covers a 6px bar and not a
+ * viewport. The spec names the waiver as the intended answer for exactly this
+ * shape (R8 §3), so the scan below honours it rather than pretending the rule
+ * has no cost. The alternative — narrowing rule 2 to `position: fixed`, which
+ * is what all 11 of blobert's overlays actually use — is a decision for the
+ * implementer and is recorded in the handoff, not taken here.
+ */
+const CHROME_WAIVER = 'css-org: allow-dialog-chrome';
+
+/** A selector a dialog panel wears: the rules are scoped by what a selector names. */
+const DIALOG_SELECTOR = /\.[-\w]*(?:dialog|modal|overlay|sheet)[-\w]*/i;
+
+/** A block that covers the whole viewport: fixed or absolute, with every offset at zero. */
+const FULL_VIEWPORT =
+  /position:\s*(?:fixed|absolute)[\s\S]*?inset:\s*0(?:px)?\b|inset:\s*0(?:px)?[\s\S]*?position:\s*(?:fixed|absolute)/i;
+
+interface CssBlock {
+  rel: string;
+  selector: string;
+  /** The block's declarations, comments stripped — what a rule reads. */
+  body: string;
+  /** The same block as written, so a waiver comment inside it is visible. */
+  raw: string;
+}
+
+function blocksOf(file: { rel: string; code: string; text: string }): CssBlock[] {
+  // Split on `}` rather than parsed: every stylesheet here is flat rules and
+  // `@media` wrappers, and a parser would be a second CSS grammar to maintain
+  // beside the gate's own. A nested block yields its inner rule, which is the
+  // granularity all three prohibitions are stated at anyway.
+  const raw = file.text.split('}');
+  return file.code
+    .split('}')
+    .map((block, index) => {
+      const brace = block.indexOf('{');
+      if (brace === -1) return null;
+      return {
+        rel: file.rel,
+        selector: block.slice(0, brace).trim(),
+        body: block.slice(brace + 1),
+        raw: raw[index] ?? '',
+      };
+    })
+    .filter((block): block is CssBlock => block !== null);
+}
+
+/** Whether this block, or the line after it, carries the per-line waiver. */
+const waived = (block: CssBlock): boolean => block.raw.includes(CHROME_WAIVER);
+
+/** Whether this sheet declares itself the owner of the dialog chrome, in its header. */
+function declaresOwnership(file: { text: string }): boolean {
+  const header = file.text.match(/^\s*\/\*([\s\S]*?)\*\//);
+  return (header?.[1] ?? '').includes(OWNER_MARKER);
+}
+
+describe('only the shell owns the dialog chrome (R6’s 6f)', () => {
+  it('control: the scan finds the shell’s own sheet, which does all three', () => {
+    // Every assertion below is "no sheet but the shell's does X". Over a tree
+    // with no shell sheet at all they are green for nothing, and the gate rules
+    // would be exempting a file that does not exist.
+    const shell = stylesheets().find((file) => file.rel === DIALOG_SHELL);
+    expect(shell, `${DIALOG_SHELL} is gone; R6 and R7 both live in it`).toBeTruthy();
+    expect(shell!.code, 'the shell declares no blur, so rule 1 has no legitimate subject')
+      .toMatch(/backdrop-filter/);
+    expect(
+      declaresOwnership(shell!),
+      `the shell claims its exemption by filename rather than by the \`${OWNER_MARKER}\` marker ` +
+        'in its header, so renaming a consumer’s sheet to dialog.css would buy it the same pass',
+    ).toBe(true);
+  });
+
+  it('declares backdrop-filter in no stylesheet but the owner', () => {
+    const offenders = stylesheets()
+      .filter((file) => !declaresOwnership(file))
+      .flatMap((file) =>
+        file.code
+          .split('\n')
+          .map((text, index) => ({ rel: file.rel, line: index + 1, text }))
+          .filter(
+            (row) => /backdrop-filter\s*:/i.test(row.text) && !file.text.split('\n')[row.line - 1]?.includes(CHROME_WAIVER),
+          ),
+      )
+      .map((row) => `${row.rel}:${row.line}: ${row.text.trim()}`);
+    expect(offenders).toEqual([]);
+  });
+
+  it('paints no full-viewport background outside the owner', () => {
+    // The literal `rgba(0, 0, 0, .45)` at controls.css:312-316 is this rule's
+    // one real in-repo subject, and R7's 7f is what deletes it.
+    const offenders = stylesheets()
+      .filter((file) => !declaresOwnership(file))
+      .flatMap(blocksOf)
+      .filter((block) => !waived(block))
+      .filter((block) => FULL_VIEWPORT.test(block.body))
+      .filter((block) => /background(?:-color)?\s*:\s*(?!transparent|none)[^;}]+/i.test(block.body))
+      .map((block) => `${block.rel}: ${block.selector}`);
+    expect(offenders).toEqual([]);
+  });
+
+  it('animates no dialog panel outside the owner', () => {
+    const offenders = stylesheets()
+      .filter((file) => !declaresOwnership(file))
+      .flatMap(blocksOf)
+      .filter((block) => !waived(block))
+      .filter((block) => DIALOG_SELECTOR.test(block.selector))
+      .filter((block) => /\banimation(?:-name)?\s*:\s*(?!none)[^;}]+/i.test(block.body))
+      .map((block) => `${block.rel}: ${block.selector}`);
+    expect(offenders).toEqual([]);
+  });
+
+  it('control: each detector fires on text written to violate', () => {
+    // The tree supplies no violation once the criterion is met, so without
+    // these three the assertions above are regexes nobody has seen work.
+    const planted = {
+      rel: 'planted.css',
+      code: '.foo-modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.5); ' +
+        'backdrop-filter: blur(2px); }\n.foo-modal-panel { animation: pop 220ms ease; }\n',
+      text: '/* planted */\n',
+    };
+    expect(declaresOwnership(planted)).toBe(false);
+    expect(/backdrop-filter\s*:/i.test(planted.code)).toBe(true);
+    const blocks = blocksOf(planted);
+    expect(blocks.some((b) => FULL_VIEWPORT.test(b.body))).toBe(true);
+    expect(
+      blocks.some(
+        (b) => DIALOG_SELECTOR.test(b.selector) && /\banimation\s*:\s*(?!none)/i.test(b.body),
+      ),
+    ).toBe(true);
+    expect(DIALOG_SELECTOR.test('.sidebar'), 'the selector scope matches a non-dialog').toBe(false);
+  });
+});
