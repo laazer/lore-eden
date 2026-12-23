@@ -38,17 +38,49 @@ export interface ThemeProviderProps {
   accentOverride?: string;
 }
 
-function buildCssBlock(selector: string, properties: Record<string, string>): string {
-  const declarations = Object.entries(properties)
-    .map(([name, value]) => `  ${name}: ${value};`)
-    .join('\n');
+function buildCssBlock(
+  selector: string,
+  properties: Record<string, string>,
+  extra: string[] = [],
+): string {
+  const declarations = [
+    ...Object.entries(properties).map(([name, value]) => `  ${name}: ${value};`),
+    ...extra.map((declaration) => `  ${declaration}`),
+  ].join('\n');
   return `${selector} {\n${declarations}\n}`;
 }
 
+/**
+ * What `color-scheme` is doing here, said in the sheet rather than only here.
+ *
+ * It governs the chrome the browser draws for us and we cannot style:
+ * scrollbars, native form controls, and the canvas default behind the page. It
+ * does **not** theme anything we style ourselves — every colour in this kit is a
+ * token in the two blocks below — so a reader meeting a one-line "dark mode"
+ * declaration beside a 58-entry token table would reasonably conclude one of
+ * them is redundant, and this is the sentence that says which.
+ *
+ * It is split across both blocks on purpose. The one-line spelling is
+ * `color-scheme: light dark`, which hands the choice to the operating system
+ * and can therefore disagree with the mode we are actually rendering — a light
+ * scrollbar down the side of a dark board. The kit has no host app to arbitrate
+ * that, so the declaration follows `data-theme` like everything else.
+ */
+const COLOR_SCHEME_NOTE = [
+  '/*',
+  ' * `color-scheme` governs native chrome only: scrollbars, form controls and',
+  ' * the canvas default behind the page. It does not theme our tokens — those',
+  ' * are the two blocks below — and it follows `data-theme`, never the OS.',
+  ' */',
+].join('\n');
+
 export function tokenStyleSheet(): string {
   return [
-    buildCssBlock(':root', cssProperties),
-    buildCssBlock(`:root[${LIGHT_ATTRIBUTE}="light"]`, lightCssProperties),
+    COLOR_SCHEME_NOTE,
+    buildCssBlock(':root', cssProperties, ['color-scheme: dark;']),
+    buildCssBlock(`:root[${LIGHT_ATTRIBUTE}="light"]`, lightCssProperties, [
+      'color-scheme: light;',
+    ]),
   ].join('\n\n');
 }
 

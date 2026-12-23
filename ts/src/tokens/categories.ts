@@ -42,7 +42,7 @@ export const colors = {
 export const typography = valuesOf(
   pick(
     'fontUi', 'fontMono', 'fontDisplay',
-    'fsDisplay', 'fsH1', 'fsH2', 'fsBody', 'fsLabel', 'fsMicro',
+    'fsRoot', 'fsDisplay', 'fsH1', 'fsH2', 'fsBody', 'fsLabel', 'fsMicro',
     'fwReg', 'fwMed', 'fwSemi', 'fwBold',
   ),
 );

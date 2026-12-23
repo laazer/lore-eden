@@ -10,6 +10,13 @@
  *
  * Values are tokens, published as custom properties by `ThemeProvider`.
  *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: a menu is position, stacking order
+ * and one entrance. An anchored panel's offset, its `z-index` relative to the
+ * surface it covers, and the shadow that makes it read as floating are a
+ * relationship between two elements rather than a value of either — and the
+ * entrance is a keyframe, which no token vocabulary holds. The colours,
+ * radii, shadows and durations it uses are all tokens.
+ *
  * ## The motion budget
  *
  * One entrance, shared by all three panels, because a menu has exactly one

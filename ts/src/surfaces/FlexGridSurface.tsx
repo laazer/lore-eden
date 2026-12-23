@@ -333,7 +333,7 @@ function GridSplitView({
         style={{
           flex: "0 0 6px",
           alignSelf: "stretch",
-          background: "var(--bd)",
+          background: "var(--border)",
           cursor: vertical ? "row-resize" : "col-resize",
           // The handle itself is never text to select, and never a touch scroll.
           userSelect: "none",

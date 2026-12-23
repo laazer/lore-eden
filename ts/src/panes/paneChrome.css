@@ -1,17 +1,61 @@
 /* ─────────────────────────────────────────────────────────────────────────
    Flex Views pane chrome (556)
 
+   WHY THIS CANNOT BE EXPRESSED IN TOKENS: almost nothing here is a value. It
+   is composition — a header row whose zones depend on which slots a pane was
+   registered with, a centred empty stack, a picker whose option rows carry a
+   glyph, a name and a category — and a token is one value, never a
+   relationship between three of them. The values it does use are tokens
+   already; what the token file cannot hold is the grid, the stacking order and
+   the containment context below.
+
    The empty pane, the pane header, the primitive picker and the two empty
    states. Every value here comes from the extracted system — the surface
-   ladder for depth, --bd for separation, one accent per surface — because the
-   reason these surfaces looked unconsidered is that six tickets each invented
-   their own.
+   ladder for depth, --border for separation, one accent per surface — because
+   the reason these surfaces looked unconsidered is that six tickets each
+   invented their own.
 
    Two rules the layout tests pin and this file must not break:
      - a pane fills its container and asserts no size of its own: no pixel
        heights, no viewport units, min-height 0 preserved;
      - nothing here transforms the canvas surface.
    ───────────────────────────────────────────────────────────────────────── */
+
+/* ── The containment context a primitive lays out against ────────────────
+   A published kit has no viewport of its own: the same primitive is drawn in a
+   pane that is a third of a screen and in one that is 80px tall, so `@media
+   (max-width: …)` here would be answering a question about the browser window
+   while the thing that actually changed is the pane.
+
+   `container-type: inline-size` applies style and inline-size containment and
+   makes this an independent formatting context. It does NOT apply layout
+   containment, so a `position: fixed` menu opened from inside a pane still
+   positions against the viewport — which is what `useAnchoredPanelPosition`
+   assumes and what `tests/paneContainment.test.tsx` pins.
+
+   The thresholds are `paneSize.ts`'s own COMPACT_WIDTH and WIDE_WIDTH, not a
+   second width vocabulary: the ResizeObserver tier mechanism stays beside this
+   and the two have to describe the same box at the same numbers. */
+.pane-shell {
+  container-type: inline-size;
+  container-name: pane;
+}
+
+@container pane (max-width: 340px) {
+  /* Compact: the picker's option rows lose the category column, which is the
+     one part of a row that is explanation rather than identity. */
+  .primitive-option-category {
+    display: none;
+  }
+}
+
+@container pane (min-width: 720px) {
+  /* Wide: the empty state's hint is allowed a second column's worth of
+     measure, because a 34ch paragraph in a 900px pane reads as a mistake. */
+  .pane-empty-hint {
+    max-width: 52ch;
+  }
+}
 
 /* ── The pane header ─────────────────────────────────────────────────────
    A single dense row: name, then controls grouped by what they act on.
@@ -98,7 +142,7 @@
 
 .pane-empty-eyebrow {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: var(--fs-micro);
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--faint);
@@ -129,7 +173,7 @@
 
 .primitive-picker-legend {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: var(--fs-micro);
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--faint);
@@ -196,7 +240,7 @@
 
 .primitive-option-category {
   font-family: var(--font-mono);
-  font-size: 9.5px;
+  font-size: var(--fs-micro);
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--faint);

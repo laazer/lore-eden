@@ -1,3 +1,16 @@
+/*
+ * The live thinking stream — a growing transcript of an agent's reasoning.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: the stream's own surface is a
+ * `color-mix` of the accent against transparency layered as a
+ * `linear-gradient`, clipped by a `max-width: min(620px, 100%)` reading
+ * measure. None of those is a value: a gradient is a geometry, `color-mix` is
+ * a computation over a token rather than a token, and the measure is a
+ * relationship between the stream and whatever is holding it. What the token
+ * file does hold — `--accent-bright`, `--bg`, `--dim` — is what this file mixes
+ * from.
+ */
+
 .lg-thinking-stream {
   width: 100%;
   max-width: min(620px, 100%);

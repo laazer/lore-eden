@@ -30,7 +30,7 @@ export interface Surface {
   INTERNAL_DIRS: string[];
 }
 
-function memo<T>(load: () => T): () => T {
+export function memo<T>(load: () => T): () => T {
   let value: T;
   let loaded = false;
   return () => {
