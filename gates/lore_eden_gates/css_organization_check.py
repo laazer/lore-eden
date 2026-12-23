@@ -56,6 +56,47 @@ rather than because it sounded prudent:
     answer about our tokens — and off entirely when ``css_token_source`` names
     no directory to scope to.
 
+``dialog-chrome`` (four rules)
+    The chrome a dialog shell already supplies, re-declared by a consumer.
+    Forty-odd hand-written modals across three repositories each re-invented
+    the scrim, the elevation and the entrance, and the measurement is the
+    argument: eleven overlays in one of them carry **ten distinct**
+    black-alpha scrims between them, no two the same. So:
+
+    1. ``backdrop-filter`` on any rule. The shell owns the blur, and the
+       vendor-prefixed spelling counts — it is the one a consumer copies.
+    2. A non-``transparent`` background on a block that also sets
+       ``position: fixed|absolute`` together with ``inset: 0`` (or all four
+       offsets at zero). One block, both declarations: a tooltip in one rule
+       and a grid in the next cover nothing between them. The value is read as
+       a declaration rather than as a colour, so ``var(--scrim-tint)`` is a
+       second scrim exactly as ``rgba(0, 0, 0, .5)`` is.
+    3. ``animation`` or ``animation-name`` on a selector naming a dialog —
+       ``dialog|modal|overlay|sheet``, case-insensitive. Scoped by the
+       selector, not the block, so a rail whose keyframes happen to be called
+       ``modal-pop`` is nobody's defect. ``animation: none`` is the
+       reduced-motion escape hatch and is never a finding.
+    4. A stylesheet containing a dialog-panel selector that does not **open**
+       with a header naming what it owns and what the shell supplies. Ten
+       words, and a reference to the shell — ``<Dialog>`` or a pointer to
+       another stylesheet by name. A word count alone accepts
+       ``/* The colours and the spacing for the main view, as of today. */``
+       in front of ``.foo-dialog-panel``, and then the convention is a count
+       nobody reads. ``overlay`` is deliberately out of *this* rule's scope
+       while being in rule 3's: an overlay is the scrim, a panel is the thing
+       above it, and a video player's own overlay has no shell to inherit from.
+
+    These four grade **every** ``.css`` in scope, never only the token-source
+    tree. In this repository that tree is ``ts/``, which holds every stylesheet
+    there is, so a tree-scoped rule would be green by construction in exactly
+    the repositories the rules exist for.
+
+    The shell's own sheet is exempt from 1-3 — it legitimately does all three —
+    by a ``css-org: dialog-chrome-owner`` marker **in its header**, never by its
+    filename: renaming a consumer's sheet to ``dialog.css`` buys it nothing.
+    The marker clears those three prohibitions and nothing else, rule 4
+    included.
+
 ``component-layout``
     ``@media (max-width: …)`` inside a component stylesheet. A published kit has
     no viewport of its own: the same primitive is drawn in a pane that is a
@@ -69,6 +110,11 @@ Waivers, on the offending line or the line above it::
 
     color: #6fae8f; /* css-org: allow-colour (matching a screenshot exactly) */
     z-index: 9 !important; /* css-org: allow-important (react-datepicker) */
+    inset: 0; /* css-org: allow-dialog-chrome (a meter fill inside its own track) */
+
+The dialog-chrome waiver clears the **block** it is written in, which is the
+granularity all three of those prohibitions are stated at — and only that block:
+a waived blur four lines above a hand-rolled scrim does not clear the scrim.
 
 Usage:
     css_organization_check.py [staged files...]
@@ -116,6 +162,11 @@ WAIVER_COLOUR = "css-org: allow-colour"
 WAIVER_IMPORTANT = "css-org: allow-important"
 WAIVER_ORPHAN = "css-org: allow-orphan"
 WAIVER_LENGTH = "css-org: allow-length"
+WAIVER_DIALOG_CHROME = "css-org: allow-dialog-chrome"
+
+#: Declared in a sheet's header by the one sheet that OWNS the dialog chrome.
+#: A marker rather than a filename so renaming a consumer's sheet buys nothing.
+CHROME_OWNER_MARKER = "css-org: dialog-chrome-owner"
 
 #: `@lore-eden/…` is ours; so is anything the repo publishes itself. A waiver
 #: naming one of these is not "a library we do not control".
@@ -183,6 +234,22 @@ class Finding:
 def _strip_comments(text: str) -> str:
     """Comments blanked, newlines kept, so line numbers still line up."""
     return _COMMENT_RE.sub(lambda m: re.sub(r"[^\n]", " ", m.group(0)), text)
+
+
+def _header_comment(lines: list[str]) -> str:
+    """The prose of the block comment a stylesheet *opens* with, or ``""``.
+
+    "Opens with" is part of every rule that reads this: a sentence a reader
+    meets on line 40 is one they meet after they have already decided what the
+    file is. So the first thing in the file that is not whitespace has to be the
+    comment, and a comment further down is not a header.
+    """
+    stripped = "\n".join(lines).lstrip()
+    if not stripped.startswith("/*"):
+        return ""
+    body = stripped[2:]
+    close = body.find("*/")
+    return (body if close == -1 else body[:close]).replace("*", " ")
 
 
 def normalised_colour(value: str) -> str | None:
@@ -480,14 +547,7 @@ def header_reason_finding(
     if tree is None or not _under(path, tree):
         return None
 
-    text = "\n".join(lines)
-    stripped = text.lstrip()
-    prose = ""
-    if stripped.startswith("/*"):
-        body = stripped[2:]
-        close = body.find("*/")
-        prose = (body if close == -1 else body[:close]).replace("*", " ")
-    words = [word for word in prose.split() if word]
+    words = [word for word in _header_comment(lines).split() if word]
     if len(words) >= MIN_HEADER_WORDS:
         return None
     return Finding(
@@ -495,6 +555,242 @@ def header_reason_finding(
         "opens with no stated reason: a stylesheet under the token-source tree has to "
         "say, in its header, why this component's styling cannot be expressed in tokens "
         f"(at least {MIN_HEADER_WORDS} words of it). A filename is not a reason",
+    )
+
+
+# ── The dialog chrome a shell already supplies ────────────────────────────────
+
+#: A class selector naming a dialog, for rule 3. All four words, because the
+#: forty hand-written overlays spell the same thing every one of these ways.
+_DIALOG_SELECTOR_RE = re.compile(r"\.[-\w]*(?:dialog|modal|overlay|sheet)[-\w]*", re.I)
+
+#: A class selector naming a dialog *panel*, for rule 4. ``overlay`` is absent
+#: on purpose: it names the scrim rather than the panel, and a video player's
+#: own overlay has no shell whose chrome it could be inheriting.
+_DIALOG_PANEL_SELECTOR_RE = re.compile(r"\.[-\w]*(?:dialog|modal|sheet)[-\w]*", re.I)
+
+#: ``backdrop-filter`` and ``-webkit-backdrop-filter`` in one pattern: Safari
+#: needed the prefix until recently, so it is the spelling a consumer copies,
+#: and a rule anchored on the bare property is satisfied by deleting four
+#: characters.
+_BACKDROP_FILTER_RE = re.compile(r"backdrop-filter\s*:\s*([^;}]+)", re.I)
+
+_POSITION_OVER_RE = re.compile(r"position\s*:\s*(?:fixed|absolute)\b", re.I)
+
+#: ``inset: 0``, the shorthand that means all four. Anchored at the end of the
+#: declaration so ``inset: 0 auto`` — which pins two edges, not four — is not it.
+_INSET_ZERO_RE = re.compile(r"inset\s*:\s*0(?:px)?\s*(?:;|$)", re.I | re.M)
+
+#: The longhand of the same thing, which is what most hand-written overlays are
+#: written in. All four are required; a sticky header pinned on three edges is
+#: an app bar, not a scrim.
+_SIDE_ZERO_RES = tuple(
+    re.compile(rf"\b{side}\s*:\s*0(?:px|%)?\s*(?:;|$)", re.I | re.M)
+    for side in ("top", "right", "bottom", "left")
+)
+
+_BACKGROUND_RE = re.compile(r"\bbackground(?:-color)?\s*:\s*([^;}]+)", re.I)
+_ANIMATION_RE = re.compile(r"\banimation(?:-name)?\s*:\s*([^;}]+)", re.I)
+
+#: A header that points at the shell: the component in angle brackets, or a
+#: stylesheet by name. R8 writes the rule as "naming what it owns and what the
+#: shell supplies (a pointer to another file counts)", and the pointer is the
+#: half a word count cannot see.
+_CHROME_POINTER_RE = re.compile(r"<\s*Dialog\s*>|\b[\w-]+\.css\b", re.I)
+
+#: Values that turn a property off rather than on. ``animation: none`` is what
+#: a reduced-motion block is made of, and a rule that flagged it would make the
+#: accessibility behaviour the motion gate requires unsatisfiable.
+_OFF_VALUES = frozenset({"none", "initial", "unset", "revert", "transparent"})
+
+
+def _is_off(value: str) -> bool:
+    """Whether this declaration's value switches the property off."""
+    words = value.replace("!important", " ").strip(" ;").split()
+    return bool(words) and words[0].lower() in _OFF_VALUES
+
+
+@dataclass(frozen=True)
+class CssBlock:
+    """One ``{ … }`` and the selector in front of it.
+
+    ``declarations`` is the block's *own* text with any nested block removed, so
+    an ``@media`` wrapper does not lend its inner rule's ``position`` to a
+    sibling's ``inset`` — rule 2 is stated about "a block that also sets", which
+    is one block and both declarations.
+    """
+
+    selector: str
+    start: int
+    end: int
+    declarations: str
+
+
+_NESTED_BLOCK_RE = re.compile(r"\{[^{}]*\}", re.S)
+
+
+def css_blocks(code: list[str]) -> list[CssBlock]:
+    """Every rule in a comment-stripped stylesheet, innermost included.
+
+    Brace matching rather than a parser: these rules read three properties and a
+    selector, and a CSS grammar here would be a second one to maintain beside
+    the browser's — paid for on every commit touching a stylesheet in three
+    repositories.
+    """
+    text = "\n".join(code)
+    blocks: list[CssBlock] = []
+    stack: list[tuple[str, int, int]] = []
+    prelude_at = 0
+    for index, char in enumerate(text):
+        if char == "{":
+            prelude = text[prelude_at:index]
+            offset = len(prelude) - len(prelude.lstrip())
+            stack.append(
+                (prelude.strip(), text.count("\n", 0, prelude_at + offset) + 1, index + 1)
+            )
+            prelude_at = index + 1
+        elif char == "}":
+            prelude_at = index + 1
+            if not stack:
+                continue
+            selector, start, body_at = stack.pop()
+            body = text[body_at:index]
+            previous = None
+            while previous != body:
+                previous, body = body, _NESTED_BLOCK_RE.sub(" ", body)
+            blocks.append(
+                CssBlock(
+                    selector=selector,
+                    start=start,
+                    end=text.count("\n", 0, index) + 1,
+                    declarations=body,
+                )
+            )
+    return sorted(blocks, key=lambda block: block.start)
+
+
+def declares_chrome_owner(lines: list[str]) -> bool:
+    """Whether this sheet declares, in its header, that it owns dialog chrome.
+
+    In the header and nowhere else: a marker anywhere in the file would let a
+    consumer exempt itself from three rules with a comment beside the
+    declaration each one is about, which is the waiver, not the exemption.
+    """
+    return CHROME_OWNER_MARKER in _header_comment(lines)
+
+
+def _block_waived(lines: list[str], block: CssBlock) -> bool:
+    """The dialog-chrome waiver anywhere in the block it is written in.
+
+    The block rather than the line, because all three prohibitions are stated
+    about a block: rule 2's subject is three declarations together, and which
+    of them a reader hangs the comment on is not something to be strict about.
+    A later block is unaffected, which is the property that tells this apart
+    from a file-scoped waiver.
+    """
+    for index in range(block.start - 1, min(block.end, len(lines))):
+        if WAIVER_DIALOG_CHROME in lines[index]:
+            return True
+    return False
+
+
+def _declaration_line(code: list[str], block: CssBlock, pattern: re.Pattern[str]) -> int:
+    """The line inside ``block`` carrying ``pattern``, for the finding to point at."""
+    for lineno in range(block.start, min(block.end, len(code)) + 1):
+        if pattern.search(code[lineno - 1]):
+            return lineno
+    return block.start
+
+
+def _covers_the_viewport(declarations: str) -> bool:
+    """Positioned out of flow and pinned on all four edges."""
+    if not _POSITION_OVER_RE.search(declarations):
+        return False
+    if _INSET_ZERO_RE.search(declarations):
+        return True
+    return all(side.search(declarations) for side in _SIDE_ZERO_RES)
+
+
+def dialog_chrome_findings(lines: list[str], code: list[str]) -> list[Finding]:
+    """Rules 1-3: the blur, the scrim and the entrance a shell already supplies."""
+    if declares_chrome_owner(lines):
+        return []
+
+    findings: list[Finding] = []
+    for block in css_blocks(code):
+        if _block_waived(lines, block):
+            continue
+        declarations = block.declarations
+
+        for match in _BACKDROP_FILTER_RE.finditer(declarations):
+            if _is_off(match.group(1)):
+                continue
+            findings.append(
+                Finding(
+                    _declaration_line(code, block, _BACKDROP_FILTER_RE),
+                    "declares its own `backdrop-filter`; the dialog shell supplies the blur "
+                    f"as `backdrop-filter: var(--scrim-backdrop)`. Waive it as "
+                    f"`{WAIVER_DIALOG_CHROME} (<why>)` if this is not an overlay",
+                )
+            )
+
+        background = _BACKGROUND_RE.search(declarations)
+        if (
+            background is not None
+            and not _is_off(background.group(1))
+            and _covers_the_viewport(declarations)
+        ):
+            findings.append(
+                Finding(
+                    _declaration_line(code, block, _BACKGROUND_RE),
+                    f"`{block.selector}` paints a full-viewport background (fixed or absolute "
+                    "with `inset: 0`), which is a second scrim competing with the dialog "
+                    "shell's one `var(--scrim-tint)`. Tint the shared value with "
+                    "`color-mix()` rather than minting another",
+                )
+            )
+
+        if _DIALOG_SELECTOR_RE.search(block.selector):
+            animation = _ANIMATION_RE.search(declarations)
+            if animation is not None and not _is_off(animation.group(1)):
+                findings.append(
+                    Finding(
+                        _declaration_line(code, block, _ANIMATION_RE),
+                        f"`{block.selector}` animates a dialog the shell already animates — "
+                        "the pop-in is `var(--t-slow)` in, `var(--t-med)` out. Forty modals "
+                        "each inventing an entrance is what this rule is for",
+                    )
+                )
+
+    return sorted(findings, key=lambda finding: finding.lineno)
+
+
+def dialog_panel_header_finding(
+    path: Path, lines: list[str], code: list[str]
+) -> Finding | None:
+    """Rule 4: a dialog-panel stylesheet that does not say what it owns.
+
+    Unscoped by tree and unscoped by filename, because its subjects are the
+    consumer repositories' sheets rather than this one's. ``path`` is taken for
+    the message only — the rule answers from the sheet's own text, which is what
+    lets the shell's exemption be a marker in the file rather than a lookup.
+    """
+    if not any(
+        _DIALOG_PANEL_SELECTOR_RE.search(block.selector) for block in css_blocks(code)
+    ):
+        return None
+
+    prose = _header_comment(lines)
+    words = [word for word in prose.split() if word]
+    if len(words) >= MIN_HEADER_WORDS and _CHROME_POINTER_RE.search(prose):
+        return None
+    return Finding(
+        1,
+        f"{path.name} styles a dialog panel and does not open with a header naming what it "
+        "owns and what the shell supplies. One line is enough, and a pointer counts: "
+        "`/* Layout only - the scrim material comes from the shared <Dialog> backdrop. See "
+        f"dialog.css. */` ({MIN_HEADER_WORDS} words, and a reference to the shell or its "
+        "sheet)",
     )
 
 
@@ -591,6 +887,11 @@ def check_file(
     if token_colours:
         findings.extend(duplicate_colour_findings(lines, code, token_colours))
     findings.extend(important_findings(lines, code, third_party))
+    # Every `.css` in scope, never only the token-source tree: in this
+    # repository that tree holds every stylesheet there is, so a tree-scoped
+    # chrome rule would be green by construction in exactly the repositories
+    # these four exist for.
+    findings.extend(dialog_chrome_findings(lines, code))
     tree = None if rules is None else token_source_tree(repo, rules)
     if tree is not None and _under(path, tree):
         findings.extend(component_layout_findings(code))
@@ -620,6 +921,12 @@ def check_file(
     header = None if rules is None else header_reason_finding(path, lines, repo=repo, rules=rules)
     if header is not None:
         scoped.append(header)
+    # Whole-file for the same reason, and tree-unscoped for the chrome rules':
+    # a change that adds a rule to a header-less dialog sheet touches no line
+    # the header would have been on.
+    panel_header = dialog_panel_header_finding(path, lines, code)
+    if panel_header is not None:
+        scoped.append(panel_header)
 
     return [f"{path}:{f.lineno}: {f.message}" for f in sorted(scoped, key=lambda f: f.lineno)]
 

@@ -1,0 +1,164 @@
+/*
+ * css-org: dialog-chrome-owner — the one sheet in this kit that owns dialog
+ * chrome. It declares the scrim, the panel's elevation and both transitions of
+ * the `<Dialog>` shell on behalf of every consumer, so a consumer stylesheet
+ * writes layout and nothing else and points back here in its own header.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: a scrim over a centred, capped,
+ * scrolling panel is a composition — stacking, centring by transform, a flex
+ * column whose middle child is the only thing that scrolls, and two keyframed
+ * states. Tokens supply the tint, the blur, the elevation and both durations;
+ * what they cannot supply is which element is laid over what, nor the rule that
+ * the panel's max-height and its body's `min-height: 0` are one fix and neither
+ * works alone.
+ */
+
+.le-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim-tint);
+  backdrop-filter: var(--scrim-backdrop);
+  animation: le-dialog-scrim-in var(--t-slow) var(--ease-out);
+}
+
+/*
+ * The panel.
+ *
+ * `max-height` plus the scrolling body below is not decoration: the panel is
+ * `position: fixed` and centred by `transform`, so content taller than the
+ * viewport overflows off BOTH edges and the page cannot scroll a fixed element
+ * — the title and the top of the body become unreachable by any input.
+ */
+.le-dialog {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: min(480px, calc(100vw - 2 * var(--sp-4)));
+  max-height: 88vh;
+  padding: var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--sh-float);
+  font-family: var(--font-ui);
+  animation: le-dialog-in var(--t-slow) var(--ease-out);
+}
+
+/* 720px is where 16 of loregarden's 27 panel usages already sit. Opt-in: a
+   default 11 of them would have to opt out of fails the other way, as a narrow
+   dialog silently rendered wide that nobody notices in review. */
+.le-dialog[data-wide] {
+  width: min(720px, calc(100vw - 2 * var(--sp-4)));
+}
+
+.le-dialog__head {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.le-dialog-title {
+  margin: 0;
+  font-size: var(--fs-body);
+  font-weight: var(--fw-med);
+}
+
+.le-dialog__subtitle {
+  margin: 0;
+  color: var(--dim);
+  font-size: var(--fs-label);
+}
+
+/*
+ * The only part of the panel that scrolls. `min-height: 0` and `overflow: auto`
+ * are one fix: without the first a flex item never shrinks below its content,
+ * and without the second nothing scrolls once it has.
+ */
+.le-dialog__body {
+  overflow: auto;
+  min-height: 0;
+}
+
+.le-dialog__footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+}
+
+/* After the footer in the markup, and put back in the corner here: document
+   order is the tab order, and Escape already serves the keyboard. */
+.le-dialog__close {
+  position: absolute;
+  top: var(--sp-3);
+  inset-inline-end: var(--sp-3);
+  padding: 0 var(--sp-1);
+  border: none;
+  border-radius: var(--r-sm);
+  background: none;
+  color: var(--dim);
+  cursor: pointer;
+  font: inherit;
+}
+
+.le-dialog__close:hover {
+  color: var(--text);
+}
+
+/*
+ * The closing pair: out of the accessibility tree, off the keyboard and off the
+ * pointer before the first frame of this animation renders. `[inert]` is the
+ * handle because it is one of the two attributes the ghost already carries.
+ */
+.le-dialog-backdrop[inert],
+.le-dialog[inert] {
+  pointer-events: none;
+}
+
+.le-dialog-backdrop[inert] {
+  animation: le-dialog-scrim-out var(--t-med) var(--ease-out);
+}
+
+.le-dialog[inert] {
+  animation: le-dialog-out var(--t-med) var(--ease-out);
+}
+
+/* Scale and opacity only. A `translate` here would fight the centring the panel
+   is already doing with `transform: translate(-50%, -50%)`. */
+@keyframes le-dialog-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(.97);
+  }
+}
+
+@keyframes le-dialog-out {
+  to {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(.97);
+  }
+}
+
+@keyframes le-dialog-scrim-in {
+  from { opacity: 0; }
+}
+
+@keyframes le-dialog-scrim-out {
+  to { opacity: 0; }
+}
+
+/* Its own block, not a borrowed one: there is no `ts/src/index.css`, so a sheet
+   carrying motion that states no reduced-motion policy states none at all. A
+   reader who asked for less motion gets the panel, held. */
+@media (prefers-reduced-motion: reduce) {
+  .le-dialog-backdrop,
+  .le-dialog,
+  .le-dialog-backdrop[inert],
+  .le-dialog[inert] {
+    animation: none;
+  }
+}

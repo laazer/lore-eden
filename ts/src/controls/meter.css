@@ -67,6 +67,8 @@
 
 .le-meter__fill {
   position: absolute;
+  /* css-org: allow-dialog-chrome (a meter fill inside its own 6px track, which
+     has no fixed ancestor and so cannot cover a viewport) */
   inset: 0;
   display: block;
   height: 100%;

@@ -11,6 +11,10 @@
  * 72px, the chrome colour and the duration; it cannot hold which element is
  * pinned where, nor the rule that width is stepped rather than animated because
  * animating it relays out the page every frame.
+ *
+ * The palette's `.le-dialog.le-palette` rule is layout only — the scrim, the
+ * panel's elevation and both transitions come from the shared `<Dialog>` shell
+ * and are declared in `controls/dialog.css`.
  */
 
 /* --- Navigation rail ------------------------------------------------------ */

@@ -560,6 +560,35 @@ const motionSpecs = define({
   },
 });
 
+// ── Overlay ───────────────────────────────────────────────────────────
+//
+// The material a modal surface is laid over, and nothing else. A seventh
+// category because a scrim is neither a colour the page is painted in nor a
+// shadow a panel casts: it is the sheet BETWEEN them, and `--scrim-backdrop`
+// is a whole `backdrop-filter` value rather than any colour at all. Both are
+// consumed by `controls/dialog.css`, the one sheet that owns dialog chrome, so
+// a deliberate exception tints the shared value with `color-mix()` instead of
+// minting a second scrim.
+
+const overlaySpecs = define({
+  scrimTint: {
+    css: "--scrim-tint",
+    value: "rgba(10, 8, 18, .62)",
+    origin: "owned",
+    job: "The sheet laid over the page while a modal surface is up, in both modes.",
+    notFor: "A panel's own surface; a scrim is what separates one from the page beneath.",
+  },
+  scrimBackdrop: {
+    css: "--scrim-backdrop",
+    value: "blur(2px)",
+    origin: "owned",
+    job: "The whole `backdrop-filter` value a scrim applies to what shows through it.",
+    notFor:
+      "A light-mode override: it carries no colour, so 2px of separation reads the " +
+      "same in either mode and the inheritance is deliberate rather than forgotten.",
+  },
+});
+
 // ── The whole table ────────────────────────────────────────────────────────
 
 export const tokenSpecs = {
@@ -574,6 +603,7 @@ export const tokenSpecs = {
   ...radiusSpecs,
   ...shadowsSpecs,
   ...motionSpecs,
+  ...overlaySpecs,
 } as const;
 
 export type TokenKey = keyof typeof tokenSpecs;
@@ -613,4 +643,7 @@ export const lightTokenValues: Partial<Record<TokenKey, string>> = {
   shCard: "0 4px 16px -4px rgba(40,30,80,.12)",
   shFloat: "0 20px 54px -14px rgba(40,30,80,.18)",
   glowAccent: "0 0 18px -2px color-mix(in srgb, var(--accent) 50%, transparent)",
+  // Lighter and cooler than the dark sheet: over a white page the dark tint
+  // reads as a lights-out rather than as a surface above the page.
+  scrimTint: "rgba(40, 30, 80, .32)",
 };

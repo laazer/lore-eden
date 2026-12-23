@@ -20,6 +20,10 @@
  * which combination belongs to which state is the design — a token is one
  * value and cannot carry the mapping. The values themselves are all `var()`
  * already.
+ *
+ * The `.le-dialog-*` rules here are ConfirmDialog's own layout and nothing
+ * more: the scrim, the panel, the elevation and both transitions are supplied
+ * by the shared `<Dialog>` shell and live in `dialog.css`.
  */
 
 .le-btn {
@@ -309,32 +313,9 @@
   font-size: var(--fs-body);
 }
 
-.le-dialog-backdrop {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.45);
-}
-
-.le-dialog {
-  position: fixed;
-  top: 50%;
-  left: 50%;
-  transform: translate(-50%, -50%);
-  width: min(480px, calc(100vw - 2 * var(--sp-4)));
-  padding: var(--sp-4);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--sh-float);
-  font-family: var(--font-ui);
-}
-
-.le-dialog-title {
-  margin: 0 0 var(--sp-2);
-  font-size: var(--fs-body);
-  font-weight: var(--fw-med);
-}
+/* ConfirmDialog's own layout, and only that: the scrim, the panel, the
+   elevation and both transitions come from the shared `<Dialog>` shell and live
+   in `dialog.css`. */
 
 .le-dialog-body {
   color: var(--dim);
