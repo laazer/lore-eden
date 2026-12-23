@@ -25,6 +25,12 @@ jobs:
         python: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
+        with:
+          # The suite's self-tests grade this repository, which needs the
+          # trunk. A depth-1 checkout fetches the pull request's merge commit
+          # and nothing else, so there is no `origin/main` to diff against and
+          # those tests refuse rather than pass. Same reason as `gates-grade`.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -144,7 +150,14 @@ jobs:
       # typecheck-and-test. The build belongs here because ts/tests read
       # `ts/dist` — they fail, rather than skip, when it is missing, so an
       # unbuilt tree is a red suite and not a quiet one.
-      test: npm run build && npm test
+      # Bounded workers and a bounded per-worker heap. Unbounded, vitest takes
+      # one thread per core and each gets a heap sized from the runner's total
+      # memory, so four workers each sized for a 16 GB box exhaust a 16 GB box:
+      # `ERR_WORKER_OUT_OF_MEMORY` 15s into collection, which is how this job
+      # went red on a09d28a5 with no test having failed. Two workers at 2 GB
+      # each cannot reach the limit. Measured on the full suite (45 files,
+      # 1091 tests) under a 1.8 GB cap: green in 9s.
+      test: npm run build && NODE_OPTIONS=--max-old-space-size=2048 npm test -- --minWorkers=1 --maxWorkers=2
 
   # The export boundary, exercised the way a consumer meets it. `ui-tests`
   # above proves the package's own suite passes against its own source; it

@@ -621,7 +621,15 @@ def effective_base_ref(repo: Path, base_ref: str) -> str:
     """
     if base_ref != DEFAULT_BASE_REF or git_rev_exists(repo, base_ref):
         return base_ref
-    candidates = [ref for ref in (git_origin_head(repo), *_TRUNK_REF_CANDIDATES) if ref]
+    local = (git_origin_head(repo), *_TRUNK_REF_CANDIDATES)
+    # A CI checkout has the trunk only as a remote-tracking ref: `actions/
+    # checkout` detaches at the pull request's merge commit, creates no local
+    # branch and does not set `refs/remotes/origin/HEAD`, so `main`, `master`
+    # and `origin/HEAD` all name nothing while `origin/main` is right there.
+    # Without these the run degrades to worktree-vs-HEAD, finds a clean tree,
+    # and refuses — every gate self-test red over a ref name rather than code.
+    remote = tuple(f"origin/{name}" for name in (base_ref, *_TRUNK_REF_CANDIDATES))
+    candidates = [ref for ref in (*local, *remote) if ref]
     for candidate in candidates:
         if candidate != base_ref and git_rev_exists(repo, candidate):
             return candidate

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -30,10 +31,12 @@ from precommit_git_diff import (  # noqa: E402
     UnexaminableFileError,
     decode_git_path,
     decoded_git_paths,
+    effective_base_ref,
     git_added_paths,
     git_diff_cached,
     git_diff_numstat,
     git_gitlink_paths,
+    git_rev_exists,
     read_source_text,
     resolve_scope,
     scrubbed_git_env,
@@ -484,3 +487,65 @@ class TestEmitScopeJson:
             ).stdout
         )
         assert [Path(f).name for f in payload["files"]] == ["linked.ts"]
+
+
+class TestTheTrunkIsFoundInACIShapedCheckout:
+    """`actions/checkout` leaves the trunk reachable only as `origin/main`.
+
+    It detaches at the pull request's merge commit, creates no local branch and
+    does not set `refs/remotes/origin/HEAD`. `main`, `master` and `origin/HEAD`
+    then all name nothing, the run degrades to worktree-vs-HEAD, the tree is
+    clean, and the gate refuses — `gates tests` on lore-eden PR #88 went red on
+    two self-tests that way, over a ref name rather than over any code.
+    """
+
+    @pytest.fixture
+    def ci_shaped_clone(self, tmp_path) -> Path:
+        def git(cwd: Path, *args: str) -> None:
+            subprocess.run(
+                ["git", *args],
+                cwd=cwd,
+                env={**scrubbed_git_env(), "GIT_CONFIG_GLOBAL": "/dev/null"},
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+
+        upstream = tmp_path / "upstream"
+        upstream.mkdir()
+        git(upstream, "init", "--initial-branch", "main")
+        git(upstream, "config", "user.email", "t@example.com")
+        git(upstream, "config", "user.name", "T")
+        (upstream / "a.py").write_text("x = 1\n")
+        git(upstream, "add", "a.py")
+        git(upstream, "commit", "-m", "one")
+
+        clone = tmp_path / "clone"
+        git(tmp_path, "clone", "--quiet", str(upstream), str(clone))
+        # Exactly what the runner's checkout leaves behind.
+        git(clone, "checkout", "--quiet", "--detach", "origin/main")
+        git(clone, "branch", "-D", "main")
+        # `update-ref -d` on a symref deletes what it points at — that took
+        # `origin/main` with it and made the premise test below pass for the
+        # wrong reason. `symbolic-ref -d` removes the symref alone.
+        git(clone, "symbolic-ref", "-d", "refs/remotes/origin/HEAD")
+        return clone
+
+    def test_the_local_trunk_is_genuinely_absent(self, ci_shaped_clone) -> None:
+        # The fixture is the premise of the test below; if a future git starts
+        # leaving a local branch behind, that test would pass vacuously.
+        assert not git_rev_exists(ci_shaped_clone, "main")
+        assert not git_rev_exists(ci_shaped_clone, "origin/HEAD")
+
+    def test_the_remote_tracking_trunk_is_taken(self, ci_shaped_clone) -> None:
+        assert effective_base_ref(ci_shaped_clone, "main") == "origin/main"
+
+    def test_a_named_base_is_still_not_substituted(self, ci_shaped_clone) -> None:
+        # Only the default is guessed at. `--base` gets that ref or a refusal.
+        assert effective_base_ref(ci_shaped_clone, "release-1") == "release-1"
+
+    def test_the_scope_resolves_instead_of_degrading(self, ci_shaped_clone) -> None:
+        (ci_shaped_clone / "b.py").write_text("y = 2\n")
+        scope = resolve_scope(ci_shaped_clone, WORKTREE, "main")
+        assert not scope.degraded, scope.description
+        assert "origin/main" in scope.description
