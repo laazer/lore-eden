@@ -116,7 +116,7 @@ class TestTheyAreActuallyInstalled:
         assert "lore-eden-py-complexity" in keys
         assert "lore-eden-py-statements" in keys
 
-    def test_the_managed_set_is_thirteen(self) -> None:
+    def test_the_managed_set_is_fifteen(self) -> None:
         # Pinned so a gate cannot be dropped from the installer without a test
         # saying so — which is how these two came to be unwired. Ten since the
         # CSS, shell and data-format gates: stylesheets, shell scripts and
@@ -124,7 +124,7 @@ class TestTheyAreActuallyInstalled:
         # the whole stage over nothing and passed. Eleven since the TypeScript
         # silent-failure gate, twelve since the UX-states gate, thirteen since
         # the CSS motion gate.
-        assert len(GATES) == 13
+        assert len(GATES) == 15
 
     def test_ci_grades_this_repo_through_the_profile_rather_than_a_gate_list(self) -> None:
         """CI's self-grade job must reach every gate the installer installs.

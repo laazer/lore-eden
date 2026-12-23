@@ -64,9 +64,9 @@ GATED_SUFFIXES: dict[str, str] = {
     ".py": "py_organization_check, py_silent_except_check, py_git_subprocess_check, "
     "py_defensive_normalization_check",
     ".ts": "ts_organization_check, ts_no_silent_failures_check, "
-    "ts_ux_states_check",
+    "ts_ux_states_check, ts_layering_check, ts_primitive_census_check",
     ".tsx": "ts_organization_check, ts_no_silent_failures_check, "
-    "ts_ux_states_check",
+    "ts_ux_states_check, ts_layering_check, ts_primitive_census_check",
     ".cjs": "ts_organization_check, ts_no_silent_failures_check",
     ".css": "css_organization_check, css_motion_check",
     ".sh": "sh_shellcheck_check",

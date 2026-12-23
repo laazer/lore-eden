@@ -4,6 +4,13 @@
  * All on kit tokens. The rail changes width in one step: animating width
  * would relay out the page every frame. Only the selection bar fades, on
  * --t-med, and not at all under reduced motion.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: the shell is the arrangement
+ * everything else sits inside — a rail that changes width in one step, a status
+ * bar pinned to the bottom, a palette centred over both. A token holds the
+ * 72px, the chrome colour and the duration; it cannot hold which element is
+ * pinned where, nor the rule that width is stepped rather than animated because
+ * animating it relays out the page every frame.
  */
 
 /* --- Navigation rail ------------------------------------------------------ */

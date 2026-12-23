@@ -62,7 +62,7 @@ class TestNoTwoEntriesCanCollide:
 
 
 class TestTheTableCannotBeEditedByItsReaders:
-    """Thirteen gates, six surfaces reading them, one process. A mutable table
+    """Fifteen gates, six surfaces reading them, one process. A mutable table
     is a table the first caller can rewrite for everyone after it."""
 
     def test_the_registry_itself_is_a_tuple(self):
@@ -137,7 +137,7 @@ class TestAnOverrideDoesNotOutliveItsCall:
 
     def test_the_next_plan_is_the_ordinary_one(self):
         plan("full", env("ci"), gates=(*GATES, self.EXTRA))
-        assert len(plan("full", env("ci")).keys) == 13
+        assert len(plan("full", env("ci")).keys) == 15
 
     def test_the_answer_does_not_depend_on_which_was_asked_for_first(self):
         """Order-dependency stated as a property: each call's answer is its
@@ -148,8 +148,8 @@ class TestAnOverrideDoesNotOutliveItsCall:
         plain_first = len(profiles.gates_for("full"))
         override_after = len(profiles.gates_for("full", gates=extended))
 
-        assert plain_first == plain_after == 13
-        assert override_first == override_after == 14
+        assert plain_first == plain_after == 15
+        assert override_first == override_after == 16
 
 
 class TestAPlanNeverRunsOneGateTwice:

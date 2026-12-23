@@ -7,6 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
 } from "react";
 
+import { useDismissOnOutside } from "../hooks/useDismissOnOutside";
 import { nextMenuIndex } from "../hooks/useMenuKeyboard";
 import "./menus.css";
 
@@ -25,6 +26,14 @@ import "./menus.css";
  * two keyboard models cannot drift apart. Tab is **not** intercepted: the APG
  * combobox pattern keeps its input in the page tab sequence, where Tab is an
  * ordinary forward move rather than a command the widget claims.
+ *
+ * ## Dismissal is the shared hook's, not this file's
+ *
+ * The panel is `position: absolute` over the page (`menus.css:58-67`), so it
+ * needs a way to stop being open that is not "delete what you typed" — and the
+ * way is `useDismissOnOutside`, not a `document` listener written here. Tab is
+ * left out of it (`dismissOnTab` defaults off) for the same reason it is not
+ * intercepted above: in a combobox Tab is the platform's forward move.
  *
  * ## The cap, and why it is not silent
  *
@@ -67,6 +76,7 @@ export function SearchMenu({
   const listId = `${baseId}-listbox`;
   const optionId = useCallback((index: number) => `${baseId}-option-${index}`, [baseId]);
 
+  const rootRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
   const [options, setOptions] = useState<SearchMenuOption[]>([]);
@@ -74,6 +84,9 @@ export function SearchMenu({
   const [pending, setPending] = useState(false);
   const [slow, setSlow] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
+  // Dismissed by a press outside the widget or by the window losing focus.
+  // Typing clears it: a reader who comes back to the field wants the list.
+  const [dismissed, setDismissed] = useState(false);
 
   // The query a reply has to belong to. Both the resolve and the reject path
   // check it: a guard on the resolve path alone lets a stale *rejection* paint
@@ -181,7 +194,14 @@ export function SearchMenu({
     setActiveIndex(next);
   };
 
-  const expanded = query !== "";
+  // A non-empty query is what opens the panel; a dismissal is what closes one
+  // the operator has stopped using without emptying the field. Both have to be
+  // in the condition: with the query alone, the only close path is deleting
+  // what you typed, and a panel over the page with no dismissal is the defect
+  // `useDismissOnOutside` exists to remove.
+  const expanded = query !== "" && !dismissed;
+  useDismissOnOutside(expanded, rootRef, () => setDismissed(true));
+
   // Three rows that replace the list, and the hint strip that does not. The
   // distinction is the whole of the refining state: with results already on
   // screen the list is never blanked mid-type, it just says a newer answer is
@@ -193,7 +213,7 @@ export function SearchMenu({
   const listRows = !loadingRow && !emptyRow && !errorRow;
 
   return (
-    <div className="search-menu">
+    <div className="search-menu" ref={rootRef}>
       <input
         ref={inputRef}
         type="text"
@@ -207,6 +227,7 @@ export function SearchMenu({
         placeholder={placeholder}
         value={query}
         onChange={(event) => {
+          setDismissed(false);
           setQuery(event.target.value);
           runSearch(event.target.value);
         }}

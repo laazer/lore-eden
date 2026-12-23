@@ -67,6 +67,8 @@ class TestAMissingToolchainSelectsOutRatherThanDisappearing:
             "lore-eden-ts-organization",
             "lore-eden-ts-silent-failures",
             "lore-eden-ts-ux-states",
+            "lore-eden-ts-layering",
+            "lore-eden-ts-primitive-census",
             "lore-eden-css-motion",
             "lore-eden-sh-shellcheck",
             "lore-eden-py-complexity",
@@ -143,7 +145,7 @@ class TestAProfileOutsideItsEnvironmentFailsClosed:
             plan("precommit", env("orchestration"))
 
     def test_precommit_in_the_hook_surface_is_fine(self):
-        assert len(plan("precommit", env("hook")).keys) == 13
+        assert len(plan("precommit", env("hook")).keys) == 15
 
     @pytest.mark.parametrize("surface", ["hook", "ci", "orchestration"])
     def test_full_declares_every_surface(self, surface):

@@ -1,4 +1,12 @@
-/* The instances panel. Every value is a token, so it follows the theme. */
+/*
+ * The instances panel. Every value is a token, so it follows the theme.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: what is left once the values are
+ * tokens is the layout, and that is the part a token cannot hold — a header row
+ * that keeps its actions on the right while the title truncates, and a list
+ * whose rows align four columns of different content. Every colour, size and
+ * gap here is already a `var()`; this file exists for the arrangement.
+ */
 
 .le-instances {
   display: flex;
