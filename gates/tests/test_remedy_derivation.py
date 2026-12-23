@@ -413,7 +413,7 @@ class TestAProfileWithheldGateKeepsD4sLine:
         self, case_profile
     ):
         assert case_profile.withheld_by_environment == ()
-        assert len(case_profile.withheld_by_profile) == 7
+        assert len(case_profile.withheld_by_profile) == 9
 
     def test_every_profile_withheld_title_takes_d4s_line(self, case_profile):
         for title in case_profile.withheld_by_profile:

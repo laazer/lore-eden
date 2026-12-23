@@ -327,12 +327,18 @@ const DEFAULT_BASE_REF = "main";
  * passed *in*, so the file count is still computed after the gate's own filter
  * — by the same code that counts for the Python gates.
  *
+ * `selectRoot` overrides that confinement for a gate whose subject is not only
+ * TypeScript. The census gate reads a record under `gates/`, so confining its
+ * discovery to `ts/` would drop the one change that edits the record and
+ * nothing else — the exact laundering move the allowlist exists to refuse, and
+ * it would have arrived as `examined 0 file(s)` and a pass. Default unchanged.
+ *
  * A bare `python3`, deliberately: it is what the installed lefthook block runs
  * and what every Python gate here runs under. On an interpreter older than 3.10
  * the resolver refuses by name with nothing on stdout, which arrives below as
  * an unexaminable run carrying that message — not as a pass.
  */
-function resolveGateScope({ label, repoRoot, diffScope, baseRef, files, suffixes }) {
+function resolveGateScope({ label, repoRoot, diffScope, baseRef, files, suffixes, selectRoot }) {
   const emitted = spawnSync(
     "python3",
     [
@@ -348,7 +354,7 @@ function resolveGateScope({ label, repoRoot, diffScope, baseRef, files, suffixes
       label,
       ...suffixes.flatMap((suffix) => ["--suffix", suffix]),
       "--select-root",
-      tsSourceRoot(repoRoot),
+      selectRoot || tsSourceRoot(repoRoot),
       ...files.map((f) => path.resolve(f)),
     ],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
@@ -467,12 +473,16 @@ function walk(node, visit) {
  * written once. `footer` lines follow a failure report, for a gate whose rules
  * are one half of something a reader needs to be pointed at.
  */
-function runGate({ title, suffixes, grade, footer = [] }) {
+function runGate({ title, suffixes, grade, footer = [], selectRoot }) {
   const invocation = parseArgv(process.argv.slice(2), suffixes);
   const { label } = invocation;
   let findings;
   try {
-    const scope = resolveGateScope({ ...invocation, suffixes });
+    const scope = resolveGateScope({
+      ...invocation,
+      suffixes,
+      selectRoot: typeof selectRoot === "function" ? selectRoot(invocation.repoRoot) : selectRoot,
+    });
     if (scope.files.length === 0) process.exit(0);
     findings = grade(invocation, scope);
   } catch (err) {
