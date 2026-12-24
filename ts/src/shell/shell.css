@@ -14,7 +14,9 @@
  *
  * The palette's `.le-dialog.le-palette` rule is layout only — the scrim, the
  * panel's elevation and both transitions come from the shared `<Dialog>` shell
- * and are declared in `controls/dialog.css`.
+ * and are declared in `controls/dialog.css`. Its one exception is the entrance
+ * named below, which CORRECTS the shell's rather than adding a second: see the
+ * waiver on that rule.
  */
 
 /* --- Navigation rail ------------------------------------------------------ */
@@ -252,6 +254,26 @@
   transform: translateX(-50%);
   width: min(560px, calc(100vw - 2 * var(--sp-4)));
   padding: var(--sp-2);
+  /* css-org: allow-dialog-chrome (overrides the inherited le-dialog-in on the
+     same axis rather than adding chrome: the shell's keyframe starts at
+     translate(-50%, -50%) and this panel sits at top: 18vh with translateX(-50%)
+     alone, so inheriting it slides the panel some 32vh on every open) */
+  animation: le-palette-in var(--t-slow) var(--ease-out);
+}
+
+@keyframes le-palette-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) scale(.97);
+  }
+}
+
+/* Inline: no panel, no scrim, no entrance. The host page owns the box this
+   sits in, so the palette contributes the column and the list's own cap. */
+.le-palette-inline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
 }
 
 .le-palette-input {
@@ -302,17 +324,57 @@
   min-width: 0;
 }
 
-.le-palette-detail {
+/* The second line: the row's path, then its description or the reason it cannot
+   run. Quieter than the title, and one line — the row's ceiling is a title plus
+   this. */
+.le-palette-path {
   color: var(--dim);
   font-size: var(--fs-label);
 }
 
-.le-palette-option.is-disabled .le-palette-detail {
+.le-palette-option.is-disabled .le-palette-path {
   color: var(--faint);
 }
 
-.le-palette-tag {
-  color: var(--faint);
+.le-palette-more {
+  color: var(--dim);
+  font-size: var(--fs-label);
+}
+
+/* The active row's actions, as the line directly under it. Indented to the
+   row's text column so it reads as a continuation of that row and not as a
+   sibling of the next one. */
+.le-palette-actions {
+  padding: 0 var(--sp-2) var(--sp-2);
+}
+
+.le-palette-toolbar {
+  display: flex;
+  gap: var(--sp-1);
+  overflow-x: auto;
+}
+
+.le-palette-skeletons {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+}
+
+.le-palette-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  color: var(--dim);
+}
+
+/* Under the list, not in it: the keys this palette answers to, stated once
+   rather than discovered. */
+.le-palette-hint {
+  margin: var(--sp-2) var(--sp-2) 0;
+  color: var(--dim);
   font-size: var(--fs-micro);
 }
 
@@ -329,5 +391,12 @@
 @media (prefers-reduced-motion: reduce) {
   .le-rail-item::before {
     transition: none;
+  }
+
+  .le-dialog.le-palette {
+    /* css-org: allow-dialog-chrome (turns the override above off, so a reader
+       who asked for less motion gets the panel held at its resting position
+       rather than the shell's entrance reinstated) */
+    animation: none;
   }
 }

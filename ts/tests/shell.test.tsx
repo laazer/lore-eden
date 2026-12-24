@@ -1,19 +1,25 @@
+/**
+ * The navigation rail and status bar.
+ *
+ * The command palette's suites used to live here too. They moved out with
+ * lor-what-new-65, which replaced `PaletteCommand`/`commands` with the
+ * `paletteCatalog.ts` model: the pure functions are now in
+ * `paletteCatalog.test.ts`, the rendered palette in `commandPalette.test.tsx`,
+ * and the registry in `shortcutRegistry.test.tsx`. Nothing was dropped — the
+ * five component cases and the three pure-function cases are all in those
+ * files, against the new API.
+ */
+
 import { useState } from 'react';
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
-  CommandPalette,
   NavRail,
   StatusBar,
   StatusBarItem,
-  commandScore,
-  isPaletteHotkey,
   nextRailIndex,
-  rankCommands,
-  useCommandPaletteHotkey,
   type NavRailItem,
-  type PaletteCommand,
 } from '../src/shell';
 
 const views: NavRailItem<'render' | 'library' | 'box'>[] = [
@@ -135,161 +141,5 @@ describe('StatusBar', () => {
     fireEvent.click(gpu);
     expect(onClick).toHaveBeenCalledOnce();
     expect(screen.getByText('20 / 47 GB').closest('button')).toBeNull();
-  });
-});
-
-const cmd = (id: string, label: string, extra: Partial<PaletteCommand> = {}): PaletteCommand => ({
-  id,
-  label,
-  run: vi.fn(),
-  ...extra,
-});
-
-describe('commandScore and rankCommands', () => {
-  const library = cmd('lib', 'Go to Library', { group: 'Go to' });
-  const calibrate = cmd('cal', 'Calibrate');
-  const cancel = cmd('cancel', 'Cancel the running job', { keywords: ['stop', 'abort'] });
-  const fresh = cmd('new', 'New render');
-
-  it('prefers a label start, then a word start, then a substring, keyword, letters in order', () => {
-    expect(commandScore('new', fresh)).toBe(0);
-    expect(commandScore('lib', library)).toBe(1);
-    expect(commandScore('lib', calibrate)).toBe(2);
-    expect(commandScore('abort', cancel)).toBe(3);
-    expect(commandScore('nwr', fresh)).toBe(4);
-    expect(commandScore('zzz', fresh)).toBeNull();
-  });
-
-  it('puts "Library" above "Calibrate" for "lib", and keeps the given order on ties', () => {
-    expect(rankCommands('lib', [calibrate, library]).map((c) => c.id)).toEqual(['lib', 'cal']);
-    expect(rankCommands('', [calibrate, library, fresh]).map((c) => c.id)).toEqual([
-      'cal',
-      'lib',
-      'new',
-    ]);
-    expect(rankCommands('   ', [cancel])).toEqual([cancel]);
-  });
-});
-
-describe('isPaletteHotkey', () => {
-  const key = (over: Partial<KeyboardEvent>) =>
-    ({ key: 'k', metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...over }) as KeyboardEvent;
-
-  it('takes Cmd+K or Ctrl+K and nothing with more modifiers', () => {
-    expect(isPaletteHotkey(key({ metaKey: true }))).toBe(true);
-    expect(isPaletteHotkey(key({ ctrlKey: true, key: 'K' }))).toBe(true);
-    expect(isPaletteHotkey(key({}))).toBe(false);
-    expect(isPaletteHotkey(key({ metaKey: true, shiftKey: true }))).toBe(false);
-    expect(isPaletteHotkey(key({ ctrlKey: true, key: 'j' }))).toBe(false);
-  });
-});
-
-function Palette({ commands }: { commands: PaletteCommand[] }) {
-  const [open, setOpen] = useState(false);
-  useCommandPaletteHotkey(() => setOpen((v) => !v));
-  return (
-    <>
-      <button type="button" onClick={() => setOpen(true)}>
-        Open palette
-      </button>
-      <CommandPalette open={open} onClose={() => setOpen(false)} commands={commands} />
-    </>
-  );
-}
-
-describe('CommandPalette', () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  const commands = () => [
-    cmd('render', 'Go to Render', { group: 'Go to' }),
-    cmd('library', 'Go to Library', { group: 'Go to' }),
-    cmd('cancel', 'Cancel the running job', {
-      group: 'Render',
-      disabledReason: 'Nothing is running',
-    }),
-    cmd('newest', 'Open the newest video', { group: 'Library', shortcut: ['G', 'L'] }),
-  ];
-
-  it('opens on Mod+K as a modal combobox with grouped options', () => {
-    render(<Palette commands={commands()} />);
-    fireEvent.keyDown(window, { key: 'k', metaKey: true });
-    const dialog = screen.getByRole('dialog', { name: 'Commands' });
-    expect(dialog).toHaveAttribute('aria-modal', 'true');
-    const input = within(dialog).getByRole('combobox');
-    expect(input).toHaveFocus();
-    expect(within(dialog).getByText('Go to')).toHaveClass('le-palette-group');
-    // The highlight starts on the first command and the input points at it.
-    const first = within(dialog).getByRole('option', { name: /Go to Render/ });
-    expect(first).toHaveAttribute('aria-selected', 'true');
-    expect(input).toHaveAttribute('aria-activedescendant', first.id);
-  });
-
-  it('lists an unavailable command with its reason, and the arrows skip it', () => {
-    render(<Palette commands={commands()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open palette' }));
-    const input = screen.getByRole('combobox');
-    const cancel = screen.getByRole('option', { name: /Cancel the running job/ });
-    expect(cancel).toHaveAttribute('aria-disabled', 'true');
-    expect(cancel).toHaveTextContent('Nothing is running');
-
-    fireEvent.keyDown(input, { key: 'ArrowDown' });
-    fireEvent.keyDown(input, { key: 'ArrowDown' });
-    expect(screen.getByRole('option', { name: /Open the newest video/ })).toHaveAttribute(
-      'aria-selected',
-      'true',
-    );
-  });
-
-  it('ranks as you type, says when nothing matches, and closes on Escape', () => {
-    render(<Palette commands={commands()} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open palette' }));
-    const input = screen.getByRole('combobox');
-    fireEvent.change(input, { target: { value: 'lib' } });
-    const options = screen.getAllByRole('option');
-    expect(options[0]).toHaveTextContent('Go to Library');
-    expect(options[0]).toHaveAttribute('aria-selected', 'true');
-    // Ranked results carry their group as a tag rather than under headings.
-    expect(screen.queryByText('Go to', { selector: '.le-palette-group' })).toBeNull();
-
-    fireEvent.change(input, { target: { value: 'qqq' } });
-    expect(screen.getByRole('status')).toHaveTextContent('No command matches “qqq”.');
-
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.queryByRole('dialog')).toBeNull();
-  });
-
-  it('runs a command only after closing and returning focus to the opener', () => {
-    vi.useFakeTimers();
-    const list = commands();
-    let focusedWhenRun: Element | null = null;
-    list[1].run = vi.fn(() => {
-      focusedWhenRun = document.activeElement;
-    });
-    render(<Palette commands={list} />);
-    const opener = screen.getByRole('button', { name: 'Open palette' });
-    opener.focus();
-    fireEvent.click(opener);
-    const input = screen.getByRole('combobox');
-    fireEvent.keyDown(input, { key: 'ArrowDown' });
-    fireEvent.keyDown(input, { key: 'Enter' });
-
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(list[1].run).not.toHaveBeenCalled();
-    act(() => {
-      vi.runAllTimers();
-    });
-    expect(list[1].run).toHaveBeenCalledOnce();
-    expect(focusedWhenRun).toBe(opener);
-  });
-
-  it('does nothing when Enter lands on an unavailable command', () => {
-    const list = [cmd('cancel', 'Cancel', { disabledReason: 'Nothing is running' })];
-    render(<Palette commands={list} />);
-    fireEvent.click(screen.getByRole('button', { name: 'Open palette' }));
-    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Enter' });
-    expect(screen.getByRole('dialog')).toBeInTheDocument();
-    expect(list[0].run).not.toHaveBeenCalled();
   });
 });
