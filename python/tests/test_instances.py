@@ -13,6 +13,7 @@ import select
 import signal
 import socket
 import subprocess
+import time
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -45,7 +46,7 @@ from lore_eden.instances import (
 )
 from lore_eden.instances import __main__ as cli
 from lore_eden.instances import manager as manager_module
-from lore_eden.instances.ports import instance_url
+from lore_eden.instances.ports import HANDOUT_PATH_ENV, HANDOUT_SECONDS, instance_url
 from lore_eden.instances.registry import derive_state
 from lore_eden.supervision import Liveness
 
@@ -67,12 +68,63 @@ def launch(manager: InstanceManager, mode: str = "--ok"):
 # -- ports -----------------------------------------------------------------
 
 
-def test_allocate_port_skips_claimed_and_bound_ports() -> None:
+@pytest.fixture(name="own_handouts")
+def own_handouts_fixture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A handout ledger of this test's own.
+
+    The real one is deliberately host-wide and shared by every xdist worker —
+    that sharing is the fix — so a unit test that asserts which port comes back
+    needs its own, or a handout from another run decides the answer.
+    """
+    path = tmp_path / "handouts.json"
+    monkeypatch.setenv(HANDOUT_PATH_ENV, str(path))
+    return path
+
+
+def test_allocate_port_skips_claimed_and_bound_ports(own_handouts: Path) -> None:
     with socket.socket() as held:
         held.bind(("127.0.0.1", 0))
         bound = held.getsockname()[1]
         chosen = allocate_port("127.0.0.1", port_range=(bound, bound + 5), claimed={bound + 1})
     assert chosen == bound + 2
+
+
+def test_allocate_port_does_not_hand_the_same_port_to_a_second_launcher(
+    own_handouts: Path,
+) -> None:
+    """The race that killed five idle-sweep tests and two launch tests.
+
+    Two launchers with no registry in common — a second project, or another
+    pytest-xdist worker — each probe the lowest free port and each get it. The
+    loser's child dies on EADDRINUSE before it serves a request
+    (lor-findings-triage-243). Nothing is bound between the two calls here:
+    only the handout stands between them.
+    """
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        base = held.getsockname()[1] + 1
+
+    first = allocate_port("127.0.0.1", port_range=(base, base + 5))
+    second = allocate_port("127.0.0.1", port_range=(base, base + 5))
+
+    assert first != second
+
+
+def test_a_handout_stops_standing_once_its_holder_has_had_time_to_bind(
+    own_handouts: Path,
+) -> None:
+    """A handout is a window, not a reservation: a launch that never bound
+    must not keep its port out of reach for the rest of the host's life."""
+    with socket.socket() as held:
+        held.bind(("127.0.0.1", 0))
+        base = held.getsockname()[1] + 1
+
+    first = allocate_port("127.0.0.1", port_range=(base, base + 5))
+    later = allocate_port(
+        "127.0.0.1", port_range=(base, base + 5), now=time.time() + HANDOUT_SECONDS + 1
+    )
+
+    assert later == first
 
 
 @pytest.mark.parametrize(
@@ -576,3 +628,42 @@ def test_cli_url_prints_the_main_url_and_fails_when_absent(
         assert cli.main(["--project", "demo", "url", "main"]) == 0
         assert capsys.readouterr().out.strip() == "http://127.0.0.1:8000"
         handle.release()
+
+
+def test_launch_environment_drops_the_launchers_activated_virtualenv() -> None:
+    """A launched instance must not inherit our venv: poetry/uv/python honour it.
+
+    loremaker's Django API was started under loregarden's own Python 3.11 venv
+    this way and died importing its project's package
+    (lmkr-deployment-primitives-159).
+    """
+    from lore_eden.instances.manager import launch_environment
+
+    env = launch_environment(
+        {
+            "VIRTUAL_ENV": "/control/plane/.venv",
+            "VIRTUAL_ENV_PROMPT": "(control)",
+            "PYTHONHOME": "/control/plane",
+            "PATH": "/control/plane/.venv/bin:/usr/bin",
+            "HOME": "/home/op",
+        },
+        {"PORT": "8321"},
+    )
+
+    assert "VIRTUAL_ENV" not in env
+    assert "VIRTUAL_ENV_PROMPT" not in env
+    assert "PYTHONHOME" not in env
+    assert env["PATH"] == "/usr/bin"
+    assert env["HOME"] == "/home/op"
+    assert env["PORT"] == "8321"
+
+
+def test_launch_environment_lets_a_template_set_its_own_interpreter() -> None:
+    from lore_eden.instances.manager import launch_environment
+
+    env = launch_environment(
+        {"VIRTUAL_ENV": "/control/plane/.venv", "PATH": "/control/plane/.venv/bin:/usr/bin"},
+        {"VIRTUAL_ENV": "/project/.venv"},
+    )
+
+    assert env["VIRTUAL_ENV"] == "/project/.venv"

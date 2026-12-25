@@ -24,7 +24,7 @@ import socket
 import subprocess
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -86,6 +86,38 @@ _EXIT_SETTLE_SECONDS = 2.0
 #: reads every 0.25s, and each read rewriting the record buys nothing an idle
 #: window measured in minutes can see.
 TOUCH_RESOLUTION_SECONDS = 30.0
+
+#: Environment variables a Python virtualenv activation sets on the launching
+#: process. They must not reach a launched instance: `poetry run`, `uv run` and
+#: a bare `python` all honour an already-activated environment, so a template
+#: that asks for its own project's interpreter would silently get the
+#: launcher's instead. loremaker's Django API was started under loregarden's
+#: Python 3.11 venv this way and died on ModuleNotFoundError before serving a
+#: request (lmkr-deployment-primitives-159, 2026-12-24).
+_ACTIVATION_VARS = ("VIRTUAL_ENV", "VIRTUAL_ENV_PROMPT", "PYTHONHOME", "CONDA_PREFIX")
+
+
+def launch_environment(
+    base: Mapping[str, str], launch_env: Mapping[str, str]
+) -> dict[str, str]:
+    """The environment a launched instance runs in, free of our own virtualenv.
+
+    `base` is the launching process's environment. Any virtualenv it has
+    activated is removed — both the marker variables and the `bin` directory
+    activation prepended to PATH — so the template's own command resolves its
+    own project's interpreter. A template that sets one of these itself wins:
+    `launch_env` is applied last, and an explicit value is a decision.
+    """
+    env = dict(base)
+    active = env.get("VIRTUAL_ENV", "") or env.get("CONDA_PREFIX", "")
+    for name in _ACTIVATION_VARS:
+        env.pop(name, None)
+    if active:
+        bin_dir = str(Path(active) / "bin")
+        path = [part for part in env.get("PATH", "").split(os.pathsep) if part and part != bin_dir]
+        env["PATH"] = os.pathsep.join(path)
+    env.update(launch_env)
+    return env
 
 
 class InstanceNotFoundError(KeyError):
@@ -408,13 +440,15 @@ class InstanceManager:
         port: int,
         log_path: Path,
     ) -> subprocess.Popen[bytes]:
-        env = {
-            **os.environ,
-            **launch_env,
-            "PORT": str(port),
-            ENV_INSTANCE_ID: instance_id,
-            ENV_REGISTRY_DIR: str(self.registry.root),
-        }
+        env = launch_environment(
+            os.environ,
+            {
+                **launch_env,
+                "PORT": str(port),
+                ENV_INSTANCE_ID: instance_id,
+                ENV_REGISTRY_DIR: str(self.registry.root),
+            },
+        )
         with open(log_path, "ab") as log:
             try:
                 return subprocess.Popen(
