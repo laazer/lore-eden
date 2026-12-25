@@ -392,6 +392,18 @@ class TestAWorktreeBorrowsThePrimaryCheckoutsParser:
         primary.write(".gitignore", "node_modules/\n")
         primary.commit("gates")
         if with_parser:
+            # Symlinking a path that is not there yields a *dangling* link, and the
+            # gate then reports "cannot load @typescript-eslint/typescript-estree"
+            # — indistinguishable from the defect these cases exist to catch. Say
+            # which side is missing instead, because an unbootstrapped checkout is
+            # the common case: this package's deps are untracked and per-checkout.
+            parser = GATES_DIR / "node_modules" / "@typescript-eslint" / "typescript-estree"
+            if not parser.exists():
+                raise AssertionError(
+                    f"fixture cannot lend a parser it does not have: {parser} is missing.\n"
+                    f"Run `npm ci` in {GATES_DIR} — this gate package's dependencies are\n"
+                    "untracked and per-checkout, so a fresh worktree has none."
+                )
             (primary.root / "gates" / "lore_eden_gates" / "node_modules").symlink_to(
                 GATES_DIR / "node_modules"
             )
