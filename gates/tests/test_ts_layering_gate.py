@@ -36,7 +36,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from conftest import GATES_DIR
+from conftest import GATES_DIR, whole_tree_scope
 from repo_paths import GATES_ROOT
 
 sys.path.insert(0, str(GATES_DIR))
@@ -322,7 +322,7 @@ class TestThisRepositorysOwnTree:
     def test_the_gate_passes_on_this_repository(self):
         root = GATES_ROOT.parent
         result = subprocess.run(
-            ["node", str(GATES_DIR / GATE), "--repo", str(root), "--scope", "worktree"],
+            ["node", str(GATES_DIR / GATE), "--repo", str(root), *whole_tree_scope(root)],
             capture_output=True,
             text=True,
             check=False,

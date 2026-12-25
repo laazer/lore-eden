@@ -173,3 +173,22 @@ def pytest_configure(config):
     from lore_eden.testing import pytest_profile
 
     pytest_profile.register(config, suite="gates")
+
+
+def whole_tree_scope(repo_root: Path) -> list[str]:
+    """Gate arguments that put this repository's whole tracked tree in scope.
+
+    Every gate here is diff-scoped, which is correct for a hook and wrong for
+    the "the gate passes on this repository" cases: they asked for
+    ``--scope worktree``, whose base is ``HEAD``. On any checkout where HEAD is
+    what the base names — CI checking out ``main``, and the merge queue's staged
+    commit — that diff is empty, the gate reports ``examined 0 file(s)`` and the
+    case fails on its own non-zero-count assertion. It passed on a developer's
+    machine only because a local ``main`` happened to lag HEAD.
+
+    Diffing against the repository's root commit puts every tracked file in the
+    scope on every checkout, which is what these cases meant by "this tree".
+    """
+    root_commits = run_git(["rev-list", "--max-parents=0", "HEAD"], repo_root).stdout.split()
+    assert root_commits, "this checkout has no root commit to diff the whole tree against"
+    return ["--scope", "branch", "--base", root_commits[-1]]
