@@ -16,15 +16,20 @@ nothing and means nothing.
 
 ### Reaching it
 
-Native MCP tools, named `mcp__loregarden__<tool>` in Claude Code, when the
-`loregarden` server is attached. When it is not, every tool also runs in-process
-against the database, from any directory:
+Native MCP tools, named `mcp__loregarden__<tool>` (from Codex's code mode,
+`tools.mcp__loregarden__<tool>`), when the `loregarden` server is attached, as it
+is on every orchestrated run: use them first. When it is not, every tool also runs
+in-process against the database, from this repository's root, though a sandboxed
+run can only read through it:
 
 ```bash
-/Users/jacobbrandt/workspace/loregarden/scripts/loregarden-cli.sh mcp list                       # every tool + description
-/Users/jacobbrandt/workspace/loregarden/scripts/loregarden-cli.sh mcp describe loregarden_get_ticket
-/Users/jacobbrandt/workspace/loregarden/scripts/loregarden-cli.sh mcp call loregarden_get_ticket external_id=<slug> workspace_slug=lore-eden
+bash .lefthook/scripts/loregarden.sh loregarden-cli.sh mcp list                       # every tool + description
+bash .lefthook/scripts/loregarden.sh loregarden-cli.sh mcp describe loregarden_get_ticket
+bash .lefthook/scripts/loregarden.sh loregarden-cli.sh mcp call loregarden_get_ticket external_id=<slug> workspace_slug=lore-eden
 ```
+
+`git config loregarden.root /path/to/loregarden` says where loregarden is when it
+is not in a folder beside this one.
 
 Arguments are `key=value`, typed from each tool's own schema; `describe` lists the
 accepted names, so guess none. Long values go in a file and are passed as
@@ -58,8 +63,8 @@ exactly that result, and lands it, so nobody updates a stale branch by hand
 when another PR lands first.
 
 ```bash
-/Users/jacobbrandt/workspace/loregarden/scripts/loregarden-cli.sh mcp call loregarden_enqueue_merge pr_number=<n> workspace_slug=lore-eden
-/Users/jacobbrandt/workspace/loregarden/scripts/loregarden-cli.sh merge-queue wait <entry-id>   # in the background: 0 merged, 1 stopped, 75 no verdict
+bash .lefthook/scripts/loregarden.sh loregarden-cli.sh mcp call loregarden_enqueue_merge pr_number=<n> workspace_slug=lore-eden
+bash .lefthook/scripts/loregarden.sh loregarden-cli.sh merge-queue wait <entry-id>   # in the background: 0 merged, 1 stopped, 75 no verdict
 ```
 
 The queue pushes its staged commit onto the PR's branch, and adopts a push you
@@ -90,5 +95,6 @@ Waive a genuine exception on the line, with a substantive reason —
 `# py-silent: allow`, `# py-org: allow-string`, `// ts-org: allow-instanceof`,
 `silent-ok:`, `ux-ok:`.
 
-Full agent-facing reference: `/Users/jacobbrandt/workspace/loregarden/agent_context/agents/common_assets/loregarden_mcp_v1.md`
+Full agent-facing reference: `agent_context/agents/common_assets/loregarden_mcp_v1.md` in loregarden, whose folder
+`bash .lefthook/scripts/loregarden.sh root` prints.
 <!-- <<< loregarden control plane (managed) <<< -->
