@@ -32,3 +32,6 @@ coverage.xml
 # The fixture gallery's production build (ts/vite.config.ts). A dev artifact:
 # nothing packs it, and `npm run gallery` serves from source.
 ts/gallery-dist/
+
+# Re-exports ts/tsup.config.ts writes for the declaration build.
+ts/.dts-entry/
