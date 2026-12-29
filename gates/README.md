@@ -16,8 +16,9 @@ gates/scripts/install-workspace-hooks.sh /path/to/repo
 ```
 
 That writes a marker-delimited managed block into the target's `lefthook.yml`,
-pointing at this checkout's scripts rather than copying them in — a copy in each
-repo is a copy that drifts. Re-run to refresh; `--check` reports drift without
+running this checkout's scripts rather than copying them in — a copy in each
+repo is a copy that drifts. Commit it together with the launcher it runs, below.
+Re-run to refresh; `--check` reports drift without
 writing. A block written by loregarden's predecessor of this installer is
 replaced, not stacked beside.
 
@@ -33,8 +34,26 @@ suffixes the registry declares.
 `gates/scripts/workspace-gates.sh` out of a lore-eden checkout, so the Python
 gates run under `python/.venv` where their tools are.
 
-`--mode package` is for a repository with **no lore-eden checkout on the
-machine**. The block invokes the bare name `lore-eden-gates`, which a consumer
+In any other repository the block goes through `.lefthook/scripts/lore-eden.sh`,
+which the installer writes beside it, so nothing committed names a path on one
+person's machine. It looks for lore-eden in this order:
+
+1. the `LORE_EDEN_ROOT` environment variable;
+2. `git config lore-eden.root`, which the installer records in the clone it ran
+   in (always the primary checkout, never a linked worktree);
+3. a folder named `lore-eden` beside the repository's primary checkout.
+
+| This machine | A commit |
+|---|---|
+| has lore-eden | is graded by it |
+| has none | goes through, with a notice that the gates were **skipped** |
+| names one that is wrong, or too old to have the runner | is refused, exit 69 |
+
+Only a hook run (`--surface hook`) may be skipped. Anything else that finds no
+lore-eden is refused, because a check that ran nothing is not a pass.
+
+`--mode package` is for a repository that installs the gates as a pinned
+dependency, with **no lore-eden checkout on the machine**. The block invokes the bare name `lore-eden-gates`, which a consumer
 has on PATH from the wheel, and carries `--require-version` so a consumer on a
 different pin is told rather than silently graded by other rules:
 
