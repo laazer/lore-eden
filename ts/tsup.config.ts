@@ -19,6 +19,8 @@
  *    reasoning is written beside the setting below, and pinned by a test over
  *    `npm pack --dry-run --json`.
  */
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+
 import { defineConfig } from 'tsup';
 
 import { PUBLIC_SUBPATHS } from './src/surface';
@@ -28,10 +30,43 @@ const areaEntries = Object.fromEntries(
   PUBLIC_SUBPATHS.map((entry) => [entry.dir, `src/${entry.dir}/index.ts`]),
 );
 
+const entries: Record<string, string> = { index: 'src/index.ts', ...areaEntries };
+
+/** Generated, gitignored: one re-export per entry, all in this one folder. */
+const DTS_ENTRY_DIR = '.dts-entry';
+
+/**
+ * The same entries for the declaration build, as re-exports in one folder.
+ *
+ * The declaration plugin tsup bundles (rollup-plugin-dts) starts a new
+ * TypeScript program whenever the next entry sits in a different folder from
+ * the last. One folder per area made that 19 programs, each holding the whole
+ * project: 2.8 GB, against 0.6 GB this way, for byte-identical output. Over
+ * the heap limit it dies with `ERR_WORKER_OUT_OF_MEMORY` and no mention of
+ * declarations. `tests/buildMemory.test.ts` builds under a limit the
+ * per-folder form cannot meet.
+ */
+function dtsEntries(): Record<string, string> {
+  mkdirSync(DTS_ENTRY_DIR, { recursive: true });
+  return Object.fromEntries(
+    Object.entries(entries).map(([name, source]) => {
+      if (/\bexport\s+default\b|\bas\s+default\b/.test(readFileSync(source, 'utf8'))) {
+        throw new Error(
+          `${source} has a default export, which \`export *\` does not carry: its types would be ` +
+            'missing from the package. Name the export, or teach dtsEntries() to re-export it.',
+        );
+      }
+      const stub = `${DTS_ENTRY_DIR}/${name}.ts`;
+      writeFileSync(stub, `export * from '../${source.replace(/\.ts$/, '')}';\n`);
+      return [name, stub];
+    }),
+  );
+}
+
 export default defineConfig({
-  entry: { index: 'src/index.ts', ...areaEntries },
+  entry: entries,
   format: ['esm', 'cjs'],
-  dts: true,
+  dts: { entry: dtsEntries() },
   // Decided, not defaulted (S8). Nothing in this repository debugs `dist/`
   // — every test file imports `src` by relative path — so a map buys an
   // installed consumer only the ability to read our annotated source. A map

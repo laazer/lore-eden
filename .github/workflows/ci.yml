@@ -150,13 +150,10 @@ jobs:
       # typecheck-and-test. The build belongs here because ts/tests read
       # `ts/dist` — they fail, rather than skip, when it is missing, so an
       # unbuilt tree is a red suite and not a quiet one.
-      # Bounded workers and a bounded per-worker heap. Unbounded, vitest takes
-      # one thread per core and each gets a heap sized from the runner's total
-      # memory, so four workers each sized for a 16 GB box exhaust a 16 GB box:
-      # `ERR_WORKER_OUT_OF_MEMORY` 15s into collection, which is how this job
-      # went red on a09d28a5 with no test having failed. Two workers at 2 GB
-      # each cannot reach the limit. Measured on the full suite (45 files,
-      # 1091 tests) under a 1.8 GB cap: green in 9s.
+      # Two test workers at 2 GB each, so the suite's memory does not grow with
+      # the runner's core count. This bounds the tests only: the
+      # `ERR_WORKER_OUT_OF_MEMORY` this job kept failing with came from the
+      # declaration build before them, and is fixed in ts/tsup.config.ts.
       test: npm run build && NODE_OPTIONS=--max-old-space-size=2048 npm test -- --minWorkers=1 --maxWorkers=2
 
   # The export boundary, exercised the way a consumer meets it. `ui-tests`
