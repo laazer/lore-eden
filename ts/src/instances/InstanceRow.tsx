@@ -135,6 +135,7 @@ export function InstanceRow({
             size="sm"
             aria-expanded={showLogs}
             aria-controls={logsId}
+            consequence="Shows or hides the log below this row; the instance is not touched."
             onClick={() => setShowLogs((open) => !open)}
           >
             {showLogs ? 'Hide log' : 'Log'}
@@ -146,6 +147,11 @@ export function InstanceRow({
             size="sm"
             disabled={stopping}
             aria-busy={stopping}
+            consequence={
+              exited
+                ? 'Removes this finished instance from the list; its log file stays on disk.'
+                : 'Stops the process and releases its port; the log file stays on disk.'
+            }
             onClick={() => onStop(instance)}
           >
             {stopping ? 'Stopping…' : exited ? 'Dismiss' : 'Stop'}
@@ -157,6 +163,7 @@ export function InstanceRow({
             size="sm"
             disabled={stopping}
             aria-busy={stopping}
+            consequence="Asks before dropping the registry record; nothing is signalled yet."
             onClick={() => setConfirmingForget(true)}
           >
             {stopping ? 'Forgetting…' : 'Forget'}
@@ -176,6 +183,7 @@ export function InstanceRow({
           </>
         }
         confirmLabel="Forget record"
+        confirmConsequence="Drops the registry record only; a process still running keeps its port until you stop it yourself."
         danger
         busy={stopping}
         onCancel={() => setConfirmingForget(false)}

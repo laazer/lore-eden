@@ -6,3 +6,5 @@ export * from './border';
 export * from './anchor';
 export * from './color';
 export * from './progressFill';
+export * from './placement';
+export * from './paneResolve';

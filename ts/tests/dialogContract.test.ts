@@ -89,13 +89,30 @@ function interfaceMembers(code: string, name: string): Map<string, { optional: b
 // ── R3 — ConfirmDialog rebuilt, with no API change ────────────────────
 
 describe('ConfirmDialog is reimplemented on Dialog with no API change (R3)', () => {
-  /** The ten members, in the shape `dialog.tsx:27-43` declared them at fd026c2. */
+  /**
+   * The ten members `dialog.tsx:27-43` declared at fd026c2, plus the two
+   * lor-extract-lore-56 adds.
+   *
+   * R3's "no API change" was a claim about the rebuild, and it held. AC3 of
+   * lor-extract-lore-56 makes `consequence` a REQUIRED prop of `Button`, and
+   * ConfirmDialog renders two of them — so the sentence has to arrive from
+   * somewhere. `confirmConsequence` is required because it is the one sentence
+   * only the caller knows: a default would put the same words under every
+   * destructive action in the product. `cancelConsequence` is optional because
+   * for this dialog cancelling genuinely is the same answer every time.
+   *
+   * This test is updated rather than worked around: the alternative was for
+   * ConfirmDialog to fabricate a sentence on the caller's behalf, which is the
+   * outcome AC3 exists to prevent.
+   */
   const CONFIRM_MEMBERS: Record<string, boolean> = {
     open: false,
     title: false,
     description: true,
     confirmLabel: false,
+    confirmConsequence: false,
     cancelLabel: true,
+    cancelConsequence: true,
     reasonLabel: true,
     danger: true,
     busy: true,
@@ -123,7 +140,9 @@ describe('ConfirmDialog is reimplemented on Dialog with no API change (R3)', () 
       title: 'Discredit this learning?',
       description: 'It leaves every future briefing.',
       confirmLabel: 'Discredit',
+      confirmConsequence: 'It leaves every future briefing; the record stays readable.',
       cancelLabel: 'Cancel',
+      cancelConsequence: 'Closes this dialog; nothing is changed.',
       reasonLabel: 'Reason',
       danger: true,
       busy: false,
@@ -356,8 +375,13 @@ describe('the shell renders the chrome and names it in writing (R6)', () => {
 describe('the scrim is two exported custom properties (R7)', () => {
   const DIALOG_CSS = 'ts/src/controls/dialog.css';
 
-  it('adds scrimTint and scrimBackdrop, moving the table from 58 to 60 (7a)', () => {
-    expect(Object.keys(tokenSpecs).length).toBe(60);
+  it('adds scrimTint and scrimBackdrop, and the table counts them (7a)', () => {
+    // 60 when R7 landed; 81 once lor-extract-lore-56's AC4 added its
+    // twenty-one. The count itself is `tokens.test.ts`'s claim, and keeping a
+    // second copy of it here is what made this assertion fail for a reason that
+    // has nothing to do with the scrim — so the count moves with it and the two
+    // named members below are what this test is actually about.
+    expect(Object.keys(tokenSpecs).length).toBe(81);
     expect(tokenSpecs.scrimTint.css).toBe('--scrim-tint');
     expect(tokenSpecs.scrimBackdrop.css).toBe('--scrim-backdrop');
   });

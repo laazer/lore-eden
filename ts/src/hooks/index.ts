@@ -12,3 +12,4 @@ export * from './useDialogFocusTrap';
 export * from './useDialogDismiss';
 export * from './useHashRoute';
 export * from './usePersistedState';
+export * from './useBackgroundLock';

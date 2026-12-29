@@ -29,10 +29,20 @@
  * viewport overflows off BOTH edges and the page cannot scroll a fixed element
  * — the title and the top of the body become unreachable by any input.
  */
+/*
+ * `--le-scrollbar-size` is the width `useBackgroundLock` measured off the
+ * scrollbar it removed, and it is written to the document root ONLY when that
+ * width was non-zero. Here it keeps the panel centred on the CONTENT box while
+ * the backdrop above still paints across the whole viewport: locking the page
+ * compensates the root with a matching `padding-right`, so a panel centred on
+ * `50%` of the padded box sits half a scrollbar off. The fallback is `0px`, so
+ * a host whose root never had a scrollbar — every machine with overlay
+ * scrollbars — gets no shift at all and no gutter.
+ */
 .le-dialog {
   position: fixed;
   top: 50%;
-  left: 50%;
+  left: calc(50% - var(--le-scrollbar-size, 0px) / 2);
   transform: translate(-50%, -50%);
   display: flex;
   flex-direction: column;

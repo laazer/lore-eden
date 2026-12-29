@@ -99,7 +99,13 @@ export function ColorSwatch({ color, label, disabled = false, onClick }: ColorSw
 
   if (onClick !== undefined && !disabled) {
     return (
-      <Button variant="ghost" size="sm" className="le-color-swatch-btn" onClick={onClick}>
+      <Button
+        variant="ghost"
+        size="sm"
+        className="le-color-swatch-btn"
+        consequence="Selects this colour; the previous one is replaced and nothing else changes."
+        onClick={onClick}
+      >
         {labelled}
       </Button>
     );
@@ -190,12 +196,20 @@ export function HexInput({
             variant="ghost"
             size="sm"
             title="Copy hex to clipboard"
+            consequence="Copies the hex to the clipboard; whatever was on it is replaced."
             disabled={disabled || !isHex6(text)}
             onClick={() => void copy()}
           >
             Copy
           </Button>
-          <Button variant="ghost" size="sm" title="Paste hex from clipboard" disabled={disabled} onClick={() => void paste()}>
+          <Button
+            variant="ghost"
+            size="sm"
+            title="Paste hex from clipboard"
+            consequence="Replaces the colour with the clipboard's hex; the current value is lost."
+            disabled={disabled}
+            onClick={() => void paste()}
+          >
             Paste
           </Button>
         </span>
@@ -231,6 +245,7 @@ export function DirectionSelector({ direction, onChange, disabled = false }: Dir
             disabled={disabled}
             aria-pressed={direction === d.value}
             aria-label={d.name}
+            consequence={`Runs the gradient ${d.name.toLowerCase()}; the stops keep their colours.`}
             onClick={() => onChange(d.value)}
           >
             <span aria-hidden="true">{d.glyph}</span>
@@ -345,6 +360,11 @@ export function ColorPicker({
               size="sm"
               disabled={disabled}
               aria-pressed={value.type === m}
+              consequence={
+                m === 'single'
+                  ? 'Switches to a single colour; the gradient stops are remembered.'
+                  : 'Switches to a gradient; the single colour becomes its first stop.'
+              }
               onClick={() => switchTo(m)}
             >
               {MODE_LABELS[m]}

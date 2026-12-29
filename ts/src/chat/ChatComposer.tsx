@@ -22,6 +22,7 @@ export function ChatComposer({
   onSubmit,
   onStop,
   placeholder,
+  inputLabel = 'Message',
   isSending,
   isStopping,
   disabled,
@@ -42,6 +43,12 @@ export function ChatComposer({
   /** When set, the send control becomes Stop while a turn is in flight. */
   onStop?: () => void;
   placeholder?: string;
+  /**
+   * The textarea's accessible name. Defaulted because every surface in this kit
+   * means the same thing by it, and overridable because a consumer whose
+   * composer writes something other than a message does not.
+   */
+  inputLabel?: string;
   isSending?: boolean;
   isStopping?: boolean;
   disabled?: boolean;
@@ -113,6 +120,12 @@ export function ChatComposer({
           <textarea
             ref={commands?.inputRef as React.Ref<HTMLTextAreaElement>}
             className="lg-chat-composer-input"
+            // Named, not merely placeheld. A placeholder disappears the moment
+            // the operator types, which is exactly when they would need to know
+            // what the field is — and `placeholder` is not an accessible name in
+            // any naming computation. This textarea was the one real finding of
+            // the UX gate's unnamed-control check in this tree.
+            aria-label={inputLabel}
             value={value}
             onChange={(e) =>
               commands ? commands.handleChange(e.target.value, e.target) : onChange(e.target.value)

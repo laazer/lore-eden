@@ -15,8 +15,16 @@
  * once somebody needs it.
  */
 
-import React, { forwardRef, useEffect, useRef } from 'react';
+import React, { forwardRef, useEffect, useId, useRef } from 'react';
 
+import './inputs.css';
+// `controls.css` as well: `.le-sr-only` and `.le-btn[data-consequence]` live
+// there, because they are the two halves of the `consequence` mechanism and one
+// of them is not a button rule.
+import './inputs.css';
+// `controls.css` as well: `.le-sr-only` and `.le-btn[data-consequence]` live
+// there, because they are the two halves of the `consequence` mechanism and one
+// of them is not a button rule.
 import './controls.css';
 
 export type ButtonVariant = 'primary' | 'ghost' | 'danger';
@@ -28,22 +36,95 @@ const classes = (...parts: (string | false | undefined)[]): string =>
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
   size?: ControlSize;
+  /**
+   * What this action does AND what it leaves behind, in a sentence.
+   *
+   * Required, with no default and no optional form. Defaulting it to the empty
+   * string would make every call site compile and the requirement
+   * unfalsifiable, so the type is the enumeration: `tsc --noEmit` is what walks
+   * all seventeen call sites.
+   *
+   * The form is Frame's: "Remove the worktree (un-merged work stays on its
+   * branch)" — not a restatement of the label. The test of a bad one is whether
+   * deleting it loses information.
+   *
+   * A `string`, not a node: it has to be both the description's text and the
+   * value `attr()` reads, and neither can be an element.
+   */
+  consequence: string;
 }
 
+/**
+ * An action, with what it costs attached to it.
+ *
+ * `consequence` reaches the operator twice and through neither of the obvious
+ * channels:
+ *
+ * - **`aria-describedby`** pointing at a visually-hidden `<span>` beside the
+ *   button, so it is announced as a DESCRIPTION. A description is not a name
+ *   (APG rules 4 and 5), and the span sits outside the button so it cannot
+ *   become part of the name computation.
+ * - **`data-consequence`**, which `controls.css` reads with
+ *   `content: attr(data-consequence)` on `:hover` AND `:focus-visible`.
+ *
+ * The `title` attribute is not written at all, and that is the decision rather
+ * than an omission. `title` is in the UX gate's own naming attributes, so a
+ * Button that always set it would silence the accessible-name check for every
+ * icon-only button in every consumer — and make a sentence about what the
+ * action leaves behind into the control's name. The CSS form additionally fixes
+ * `title`'s two defects: it never appears on keyboard focus, and it is not
+ * reliably announced.
+ *
+ * The accepted limit is that a `::after` tooltip cannot escape an
+ * `overflow: hidden` ancestor and will clip. It is a hint; the description is
+ * the `aria-describedby`, which does not clip.
+ */
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'primary', size, className, type = 'button', ...rest },
+  {
+    variant = 'primary',
+    size,
+    className,
+    type = 'button',
+    consequence,
+    'aria-describedby': describedBy,
+    ...rest
+  },
   ref,
 ) {
+  // Per instance, never derived from the sentence: identical copy is the normal
+  // case for a repeated row action, and an id built from the text produces
+  // duplicate ids across a list of forty — which is invalid, and which makes
+  // `getElementById` return whichever came first.
+  const consequenceId = `${useId()}-consequence`;
+  // An empty sentence type-checks. What must not follow is a described-by
+  // resolving to an empty span: announced as the button, then a pause the
+  // operator reads as a dropped word. And `[data-consequence]::after` selects on
+  // presence, so an empty attribute draws an empty box on hover.
+  const spoken = consequence !== '';
+  // Both sources count. `Field` clones its child with its own `aria-describedby`;
+  // written as a bare attribute after the spread, this component's value would
+  // silently overwrite it and the hint would be announced by nothing.
+  const described = [describedBy, spoken ? consequenceId : undefined].filter(Boolean).join(' ');
+
   // `type` defaults to "button". HTML defaults it to "submit", so a button
   // inside a form that omits it submits — which is a bug that looks like a
   // routing problem and is found by nobody until the form has one.
   return (
-    <button
-      {...rest}
-      ref={ref}
-      type={type}
-      className={classes('le-btn', `le-btn--${variant}`, size === 'sm' && 'le-btn--sm', className)}
-    />
+    <>
+      <button
+        {...rest}
+        ref={ref}
+        type={type}
+        aria-describedby={described === '' ? undefined : described}
+        data-consequence={spoken ? consequence : undefined}
+        className={classes('le-btn', `le-btn--${variant}`, size === 'sm' && 'le-btn--sm', className)}
+      />
+      {spoken ? (
+        <span id={consequenceId} className="le-sr-only">
+          {consequence}
+        </span>
+      ) : null}
+    </>
   );
 });
 

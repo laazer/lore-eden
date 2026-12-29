@@ -63,6 +63,7 @@ function Harness({
         open={open}
         title="Discredit this learning?"
         confirmLabel="Discredit"
+        confirmConsequence="Withdraws the learning from every future briefing; the record stays readable."
         reasonLabel={reasonLabel}
         busy={busy}
         onCancel={() => setOpen(false)}
@@ -671,6 +672,7 @@ describe('ConfirmDialog rebuilt on Dialog (R3)', () => {
           busy
           title="Discredit this learning?"
           confirmLabel="Discredit"
+          confirmConsequence="Withdraws the learning from every future briefing; the record stays readable."
           onCancel={onCancel}
           onConfirm={onConfirm}
         />
@@ -690,6 +692,7 @@ describe('ConfirmDialog rebuilt on Dialog (R3)', () => {
         busy
         title="Discredit this learning?"
         confirmLabel="Discredit"
+        confirmConsequence="Withdraws the learning from every future briefing; the record stays readable."
         onCancel={onCancel}
         onConfirm={vi.fn()}
       />,

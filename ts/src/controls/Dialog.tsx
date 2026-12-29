@@ -51,6 +51,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
+import { useBackgroundLock } from '../hooks/useBackgroundLock';
 import { useDialogDismiss } from '../hooks/useDialogDismiss';
 import { useDialogFocusTrap } from '../hooks/useDialogFocusTrap';
 import { tokenSpecs } from '../tokens';
@@ -307,6 +308,12 @@ export function Dialog({
   const id = useId();
   const titleId = `${id}-title`;
   const subtitleId = `${id}-subtitle`;
+
+  // Keyed on `open`, not on being mounted: the ghost panel outlives the close by
+  // EXIT_MS and the page behind it is already the operator's again. Released by
+  // the effect's own cleanup, so a dialog torn down by an error boundary while
+  // open does not leave the background locked with nothing on screen to blame.
+  useBackgroundLock(open);
 
   // A portal touches `document` during render. Rendering nothing until the
   // first effect has run is what lets a server render this at all.
