@@ -9,8 +9,9 @@ thirteen globs become **one** command naming a **profile**, in either of two
 install modes:
 
 * `--mode path` (the default, and AC2) invokes `workspace-gates.sh` out of a
-  lore-eden checkout, keeping the absolute/repo-relative logic in
-  `script_path`. This repository's own `lefthook.yml` uses it;
+  lore-eden checkout: by relative path in this repository's own
+  `lefthook.yml`, and through a committed launcher everywhere else (see
+  `test_workspace_launcher.py`);
 * `--mode package` invokes the bare name `lore-eden-gates`, which a consumer
   with no lore-eden checkout has on PATH from the wheel.
 
@@ -46,6 +47,7 @@ from install_workspace_hooks import (
 from precommit_git_diff import scrubbed_git_env
 from registry import GATES
 from repo_paths import GATES_ROOT, PACKAGE_DIR
+from workspace_launcher import LAUNCHER
 
 INSTALLER = PACKAGE_DIR / "install_workspace_hooks.py"
 GATES_ROOT_DIR = PACKAGE_DIR
@@ -180,9 +182,9 @@ class TestPathModeIsTheDefaultAndKeepsWorking:
         install(config)
         assert "workspace-gates.sh" in block_of(config)
 
-    def test_it_invokes_the_gates_from_the_checkout(self, config):
+    def test_it_invokes_the_gates_through_the_launcher(self, config):
         install(config)
-        assert str(GATES_ROOT / "scripts" / "workspace-gates.sh") in block_of(config)
+        assert f"bash {LAUNCHER} workspace-gates.sh run" in block_of(config)
 
     def test_self_install_writes_repo_relative_paths(self, tmp_path):
         """A repo installing its own gates must not commit a path from one
@@ -213,16 +215,19 @@ class TestPathModeIsTheDefaultAndKeepsWorking:
         block = block_of(config)
         assert str(tmp_path) not in block, f"absolute path leaked into the block:\n{block}"
         assert "gates/scripts/workspace-gates.sh" in block
+        assert not (repo / LAUNCHER).exists()
 
-    def test_external_install_keeps_the_absolute_path(self, tmp_path):
-        """Pointing every repo at one checkout is what stops them drifting."""
+    def test_external_install_names_no_path_from_this_machine(self, tmp_path):
+        """The block is committed too: an absolute path refuses every commit on
+        anyone else's machine."""
         target = tmp_path / "other-repo"
         target.mkdir()
         config = target / "lefthook.yml"
         config.write_text(MINIMAL_CONFIG, encoding="utf-8")
 
         assert install(config).returncode == 0
-        assert str(GATES_ROOT / "scripts" / "workspace-gates.sh") in block_of(config)
+        for text in (config.read_text(), (target / LAUNCHER).read_text()):
+            assert str(GATES_ROOT) not in text and str(tmp_path) not in text
 
 
 class TestPackageModeNamesNoPath:
@@ -603,7 +608,12 @@ class TestLefthookActuallyRunsTheBlock:
             capture_output=True,
             text=True,
             check=False,
-            env={**os.environ, "LEFTHOOK_VERBOSE": "false"},
+            # This checkout's gates. Installing records the primary one's.
+            env={
+                **os.environ,
+                "LEFTHOOK_VERBOSE": "false",
+                "LORE_EDEN_ROOT": str(GATES_ROOT.parent),
+            },
         )
 
     def test_the_managed_command_is_invoked_exactly_once(self, hooked: Path):

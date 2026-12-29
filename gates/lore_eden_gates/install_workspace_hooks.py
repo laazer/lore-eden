@@ -11,8 +11,8 @@ The block that goes in is now **one command naming a profile**, in one of two
 modes:
 
 * `--mode path` (the default) invokes `scripts/workspace-gates.sh` out of a
-  lore-eden checkout, keeping the absolute/repo-relative logic in `script_path`.
-  This repository's own `lefthook.yml` uses it;
+  lore-eden checkout: by relative path in this repository's own `lefthook.yml`,
+  and through the launcher `workspace_launcher.py` writes everywhere else;
 * `--mode package` invokes the bare name `lore-eden-gates`, which a repository
   with no lore-eden checkout anywhere on the machine has on PATH from the wheel.
 
@@ -44,6 +44,7 @@ import profiles  # noqa: E402 - path set above
 from house_rules import HouseRulesError, load_house_rules  # noqa: E402 - same
 from registry import GATES, Gate  # noqa: E402 - same
 from version import VERSION  # noqa: E402 - same
+from workspace_launcher import LAUNCHER, LauncherRefused, sync_launcher  # noqa: E402 - same
 
 BEGIN_MARKER = "# >>> lore-eden gate guardrails (managed) >>>"
 END_MARKER = "# <<< lore-eden gate guardrails (managed) <<<"
@@ -91,34 +92,31 @@ DEFAULT_PROFILE = "precommit"
 _BARE_KEY = re.compile(r"^[A-Za-z0-9_.-]+:$")
 
 
-def script_path(gates_root: Path, repo_root: Path | None, script: str) -> str:
-    """How the block should spell the path to one script.
+def self_hosted_entry(gates_root: Path, repo_root: Path | None) -> str | None:
+    """The runner's repo-relative path when the gates live inside the target repo.
 
-    Absolute when the gates live outside the repo being installed into — which
-    is the normal case, and is deliberate: pointing at one checkout is what
-    stops each repo accumulating its own drifting copy.
-
-    Repo-relative when the gates live *inside* the target repo. That is this
-    repo installing its own gates, and an absolute path there is a path from
-    one machine: committed to a shared repo, every clone gets hooks pointing at
-    a directory that does not exist, and the gates quietly never run. Lefthook
-    executes commands from the repo root, so a relative path resolves.
+    That is this repo installing its own gates: lefthook executes commands from
+    the repo root, so a relative path resolves in every clone. None everywhere
+    else, where the only path there is belongs to one machine.
     """
-    full = (gates_root / script).resolve()
     if repo_root is None:
-        return str(full)
-    try:
-        return str(full.relative_to(repo_root.resolve()))
-    except ValueError:
-        return str(full)
+        return None
+    entry = (gates_root.parent / "scripts" / "workspace-gates.sh").resolve()
+    root = repo_root.resolve()
+    return str(entry.relative_to(root)) if entry.is_relative_to(root) else None
 
 
 def runner_invocation(gates_root: Path, repo_root: Path | None, mode: Mode) -> str:
-    """How the block starts the runner, in ``mode``."""
+    """How the block starts the runner, in ``mode``.
+
+    Outside this repo path mode goes through the launcher, never an absolute
+    path: the block is committed, and on anyone else's machine that path does not
+    exist, so every commit there is refused.
+    """
     if mode == MODE_PACKAGE:
         return COMMAND_NAME
-    entry = script_path(gates_root.parent / "scripts", repo_root, "workspace-gates.sh")
-    return f"bash {entry}"
+    entry = self_hosted_entry(gates_root, repo_root)
+    return f"bash {entry}" if entry else f"bash {LAUNCHER} workspace-gates.sh"
 
 
 def run_line(gates_root: Path, repo_root: Path | None, mode: Mode, profile: str) -> str:
@@ -464,7 +462,17 @@ def main(argv: list[str] | None = None) -> int:
         # is drift in its own right: every gate twice, and `--check` would
         # otherwise compare against whichever copy came last.
         existing = lines[spans[0][0] : spans[0][1] + 1] if len(spans) == 1 else []
+        gates_root = Path(args.gates_root)
+        launched = args.mode == MODE_PATH and not self_hosted_entry(gates_root, config.parent)
+        stale = sync_launcher(config.parent, gates_root, check=args.check) if launched else []
+        if args.check:
+            for part in stale:
+                print(f"outdated: {config.parent} {part}")
+        elif LAUNCHER in stale:
+            print(f"installed: {config.parent} — {LAUNCHER} written")
         if existing == block:
+            if args.check and stale:
+                return 1
             print(f"ok: {config.parent} managed block unchanged, already current")
             return 0
         if args.check:
@@ -473,7 +481,7 @@ def main(argv: list[str] | None = None) -> int:
 
         insert = end_of_commands_map(rest, commands_index, entry_indent)
         write_config(config, [*rest[:insert], *block, *rest[insert:]], newline)
-    except Refused as exc:
+    except (Refused, LauncherRefused) as exc:
         return _refuse(str(exc))
 
     if spans:

@@ -5,7 +5,7 @@
 # agent run. This covers the other half: commits a human makes by hand, which
 # no orchestration gate ever sees.
 #
-# The installed entry *references* this checkout rather than copying it in. A
+# The installed entry *references* a checkout rather than copying it in. A
 # copy in each repo is a copy that drifts, and these rules are meant to be one
 # thing — three drifted forks of the same organization gate is the reason this
 # library exists. It names a PROFILE, never a gate: adding or removing a gate is
@@ -17,8 +17,10 @@
 #   scripts/install-workspace-hooks.sh --mode package /path/to/repo    # no checkout
 #   scripts/install-workspace-hooks.sh --profile py /path/to/repo
 #
-# `--mode path` is the default and keeps the block pointing at this checkout,
-# which is what lore-eden's own hooks use. `--mode package` writes a block that
+# `--mode path` is the default. In lore-eden itself the block runs the gates by
+# relative path. Elsewhere it runs .lefthook/scripts/lore-eden.sh, written beside
+# it, which finds lore-eden on whichever machine it is on; commit both.
+# `--mode package` writes a block that
 # invokes `lore-eden-gates` by name, for a repository with no lore-eden checkout
 # anywhere on the machine.
 #
