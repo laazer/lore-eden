@@ -74,5 +74,13 @@ export const PUBLIC_SUBPATHS: PublicSubpath[] = [
  * `util/` is ids, errors, dev logging and byte formatting — the package's own
  * helpers. There is no `./util` subpath, and the barrel that used to re-export
  * it is gone.
+ *
+ * `gallery/` is the fixture gallery. It lives INSIDE `src/` rather than beside
+ * it because the primitive census refuses a primitive with no importer under
+ * `src` — a barrel re-export is not an importer and a test is not an importer —
+ * so the gallery is what makes Card, StatusPill, CountBadge, Empty and Item
+ * legal rather than optional decoration. It is internal rather than public for
+ * the opposite reason: it is a dev surface, tsup builds no entry for it, and a
+ * consumer who could pin `./gallery` would be pinning our fixtures.
  */
-export const INTERNAL_DIRS: string[] = ['util'];
+export const INTERNAL_DIRS: string[] = ['gallery', 'util'];

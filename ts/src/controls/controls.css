@@ -24,205 +24,55 @@
  * The `.le-dialog-*` rules here are ConfirmDialog's own layout and nothing
  * more: the scrim, the panel, the elevation and both transitions are supplied
  * by the shared `<Dialog>` shell and live in `dialog.css`.
+ *
+ * The form controls — button, input, select, textarea, switch, checkbox, field
+ * — moved to `inputs.css` when this sheet passed the 600-line ceiling, split by
+ * component rather than waived. Two of their rules stayed: the visually-hidden
+ * utility and the Button consequence tooltip are the two halves of one
+ * mechanism, and the hidden-span utility is not a button rule at all.
  */
 
-.le-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: var(--sp-2);
-  padding: var(--sp-2) var(--sp-4);
-  border: 1px solid transparent;
-  border-radius: var(--r-md);
-  font-family: var(--font-ui);
-  font-size: var(--fs-body);
-  font-weight: var(--fw-med);
-  line-height: 1;
-  cursor: pointer;
-  transition: background-color var(--t-fast) var(--ease-out),
-    border-color var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease-out);
-}
-
-.le-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-/* Focus is never removed, only restyled. A control that cannot be seen when
-   focused is unusable by keyboard, and `outline: none` with no replacement is
-   the single most common way a component library breaks that. */
-.le-btn:focus-visible,
-.le-input:focus-visible,
-.le-select:focus-visible,
-.le-switch:focus-visible,
-.le-checkbox:focus-visible {
-  outline: 2px solid var(--accent-bright);
-  outline-offset: 2px;
-}
-
-.le-btn--primary {
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.le-btn--primary:hover:not(:disabled) {
-  background: var(--accent-bright);
-}
-
-.le-btn--ghost {
-  background: transparent;
-  color: var(--text);
-  border-color: var(--border);
-}
-
-.le-btn--ghost:hover:not(:disabled) {
-  background: var(--surface-2);
-}
-
-.le-btn--danger {
-  background: var(--crit);
-  color: var(--on-accent);
-}
-
-.le-btn--sm {
-  padding: var(--sp-1) var(--sp-3);
-  font-size: var(--fs-label);
-}
-
-.le-input,
-.le-select {
-  width: 100%;
-  padding: var(--sp-2) var(--sp-3);
-  background: var(--bg-2);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--r-md);
-  font-family: var(--font-ui);
-  font-size: var(--fs-body);
-}
-
-.le-input::placeholder {
-  color: var(--dim);
-}
-
-.le-input:disabled,
-.le-select:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.le-input--invalid {
-  border-color: var(--crit);
-}
-
-/* Vertical resize only: a textarea dragged wider than its column pushes the
-   layout sideways, and nothing about prose needs the width. */
-.le-textarea {
-  display: block;
-  resize: vertical;
-  min-height: calc(var(--sp-6) * 2);
-  line-height: 1.5;
-}
-
-.le-field {
-  display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-}
-
-.le-field__label {
-  font-size: var(--fs-label);
-  font-weight: var(--fw-med);
-  color: var(--text);
-}
-
-.le-field__hint {
-  font-size: var(--fs-micro);
-  color: var(--dim);
-}
-
-.le-field__hint--error {
-  color: var(--crit);
-}
-
-.le-switch {
-  appearance: none;
-  position: relative;
-  inline-size: 2.25rem;
-  block-size: 1.25rem;
-  background: var(--border-2);
-  border-radius: var(--r-pill);
-  cursor: pointer;
-  transition: background-color var(--t-fast) var(--ease-out);
-}
-
-.le-switch::after {
-  content: "";
-  position: absolute;
-  inset-block-start: 0.125rem;
-  inset-inline-start: 0.125rem;
-  inline-size: 1rem;
-  block-size: 1rem;
-  background: var(--on-accent);
-  border-radius: 50%;
-  transition: transform var(--t-fast) var(--ease-spring);
-}
-
-.le-switch:checked {
-  background: var(--accent);
-}
-
-.le-switch:checked::after {
-  transform: translateX(1rem);
-}
-
-.le-switch:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.le-switch--sm {
-  inline-size: 1.75rem;
-  block-size: 1rem;
-}
-
-.le-switch--sm::after {
-  inline-size: 0.75rem;
-  block-size: 0.75rem;
-}
-
-.le-switch--sm:checked::after {
-  transform: translateX(0.75rem);
-}
-
-.le-checkbox-row {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--sp-2);
-}
-
-.le-checkbox {
-  accent-color: var(--accent);
-  inline-size: 1rem;
-  block-size: 1rem;
-  cursor: pointer;
-}
-
+/* Every tone has the same silhouette: neutral carries the border too, so
+   changing a Tag's tone changes its colour and not its outline. A solid-filled
+   Tag beside a solid-filled StatusPill is indistinguishable at a glance, which
+   is why the triad tokens exist — the text is the saturated value and the fill
+   is the 12%-over-page mix of it. */
 .le-tag {
   display: inline-flex;
   align-items: center;
   padding: 0 var(--sp-2);
+  border: 1px solid var(--border);
   border-radius: var(--r-pill);
   background: var(--surface-2);
   color: var(--text);
-  font-size: var(--fs-micro);
+  font-size: var(--fs-label);
   font-weight: var(--fw-med);
   line-height: 1.5rem;
 }
 
-.le-tag--ok { background: var(--ok); color: var(--on-accent); }
-.le-tag--warn { background: var(--warn); color: var(--canvas-ink); }
-.le-tag--crit { background: var(--crit); color: var(--on-accent); }
+.le-tag--ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: var(--ok-border);
+}
+
+.le-tag--info {
+  background: var(--info-soft);
+  color: var(--info);
+  border-color: var(--info-border);
+}
+
+.le-tag--warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: var(--warn-border);
+}
+
+.le-tag--crit {
+  background: var(--crit-soft);
+  color: var(--crit);
+  border-color: var(--crit-border);
+}
 
 .le-kbd {
   display: inline-block;
@@ -244,6 +94,7 @@
 }
 
 .le-dot--ok { background: var(--ok); }
+.le-dot--info { background: var(--info); }
 .le-dot--warn { background: var(--warn); }
 .le-dot--crit { background: var(--crit); }
 
@@ -272,19 +123,381 @@
   to { transform: rotate(360deg); }
 }
 
-/* Motion is suppressed wholesale rather than per-animation: a reader who asked
-   for less of it did not mean "less of the ones somebody remembered". */
-@media (prefers-reduced-motion: reduce) {
-  .le-skeleton,
-  .le-spinner {
-    animation: none;
-  }
+/* --- The visually-hidden utility ------------------------------------------ */
 
-  .le-btn,
-  .le-switch,
-  .le-switch::after {
-    transition: none;
-  }
+/* Hidden from the picture, present in the accessibility tree. `display: none`
+   and `visibility: hidden` take the element OUT of the tree, which is the
+   opposite of what this is for: the Button's `consequence` is announced through
+   an `aria-describedby` pointing at a span wearing this class, and a silenced
+   span is a description announced by nothing. */
+.le-sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* --- The consequence tooltip ---------------------------------------------- */
+
+/* `title`'s two defects, fixed. It never appears on keyboard focus, so
+   `:focus-visible` is here beside `:hover`; and it is not reliably announced, so
+   the description travels by `aria-describedby` instead. `title` itself is never
+   written: it is a naming attribute, and a sentence about what an action leaves
+   behind is not the control's name.
+
+   The accepted limit is that a `::after` cannot escape an `overflow: hidden`
+   ancestor and will clip. It is a hint; the description does not clip. */
+.le-btn[data-consequence] {
+  position: relative;
+}
+
+.le-btn[data-consequence]::after {
+  content: attr(data-consequence);
+  position: absolute;
+  inset-block-start: calc(100% + var(--sp-1));
+  inset-inline-start: 0;
+  z-index: 1;
+  max-inline-size: 28ch;
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--surface-floating);
+  box-shadow: var(--sh-float);
+  color: var(--text);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-reg);
+  line-height: 1.4;
+  text-align: start;
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  /* Opacity only, and no transition out: a transform would move a hint the
+     reader is trying to read, and a tooltip that lingers follows the pointer
+     onto the next control. `--t-fast` is already this kit's floor, so one step
+     faster is not available. */
+  transition: opacity var(--t-fast) var(--ease-out);
+}
+
+.le-btn[data-consequence]:hover::after,
+.le-btn[data-consequence]:focus-visible::after {
+  opacity: 1;
+}
+
+/* --- Card ------------------------------------------------------------------ */
+
+/* Low chrome: no border, no shadow, no resting fill. Separation from its
+   neighbours is the whitespace a list puts between them, not a rule. */
+.le-card {
+  position: relative;
+  display: block;
+  inline-size: 100%;
+  padding: var(--sp-3);
+  border: 0;
+  border-radius: var(--radius-card);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  text-decoration: none;
+}
+
+a.le-card,
+button.le-card {
+  cursor: pointer;
+}
+
+.le-card:hover:not([aria-disabled]) {
+  background: var(--surface-2);
+}
+
+/* Selected is drawn in TWO channels. `--surface-2` against `--bg` measures
+   1.26:1 in dark and 1.04:1 in light, against the 3:1 a non-text indicator
+   needs, so the fill cannot carry it alone — the leading-edge marker below is
+   the channel that actually says which card the operator is on. Deliberately
+   NOT transitioned: an operator arrowing down a list would see a smear behind
+   the cursor. */
+.le-card[data-selected] {
+  background: var(--surface-2);
+}
+
+.le-card[data-selected]::before {
+  content: '';
+  position: absolute;
+  inset-block: var(--sp-2);
+  inset-inline-start: 0;
+  inline-size: 3px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+}
+
+.le-card[aria-disabled] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.le-card:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+/* --- Item ------------------------------------------------------------------ */
+
+.le-item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-card);
+  list-style: none;
+}
+
+.le-item:hover:not([aria-disabled]) {
+  background: var(--surface-2);
+}
+
+.le-item[data-selected] {
+  background: var(--surface-2);
+}
+
+.le-item[aria-disabled] {
+  opacity: 0.5;
+}
+
+.le-item__head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-inline-size: 0;
+}
+
+/* The one primary action per row, on its name. */
+.le-item__title {
+  min-inline-size: 0;
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-med);
+  text-align: start;
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.le-item__title,
+button.le-item__title {
+  cursor: pointer;
+}
+
+.le-item__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+/* --- CountBadge ------------------------------------------------------------ */
+
+/* `min-inline-size: 2ch` is measured against the tab strip: without it the strip
+   reflows when 9 becomes 10. `tabular-nums` is the same fact one layer down — a
+   proportional 1 is narrower than a proportional 8. */
+.le-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-inline-size: 2ch;
+  padding: 0 var(--sp-1);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25rem;
+}
+
+/* --- StatusPill ------------------------------------------------------------ */
+
+.le-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: 0 var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-med);
+  line-height: 1.5rem;
+}
+
+.le-pill--ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: var(--ok-border);
+}
+
+.le-pill--info {
+  background: var(--info-soft);
+  color: var(--info);
+  border-color: var(--info-border);
+}
+
+.le-pill--warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+  border-color: var(--warn-border);
+}
+
+.le-pill--crit {
+  background: var(--crit-soft);
+  color: var(--crit);
+  border-color: var(--crit-border);
+}
+
+/* Skipped is the only dashed pill and errored the only hollow crit ring, so
+   greyscaling the screen still separates both from pass. Colour is never the
+   only channel. */
+.le-pill[data-status='skipped'] {
+  border-style: dashed;
+}
+
+.le-pill__dot {
+  inline-size: 0.5rem;
+  block-size: 0.5rem;
+  border-radius: 50%;
+  background: currentcolor;
+}
+
+.le-pill__dot[data-dot='hollow'] {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px currentcolor;
+}
+
+.le-pill__dot[data-pulse] {
+  animation: le-skeleton-pulse 1.4s var(--ease-out) infinite;
+}
+
+/* --- Empty ------------------------------------------------------------------ */
+
+/* `.pane-empty`'s shape, including its 34ch measure: consistency with the
+   existing empty state beats a fresh number, and it is what makes converging the
+   four hand-rolled ones onto this primitive cheap later. No entrance animation —
+   this is content, and content is visible without motion. */
+.le-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: var(--sp-5) var(--sp-4);
+  text-align: center;
+}
+
+.le-empty__eyebrow {
+  margin: 0;
+  color: var(--faint);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-semi);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.le-empty__title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-semi);
+}
+
+.le-empty__body {
+  margin: 0;
+  max-inline-size: 34ch;
+  color: var(--dim);
+  font-size: var(--fs-body);
+  line-height: 1.5;
+}
+
+.le-empty__action {
+  margin-block-start: var(--sp-2);
+}
+
+/* --- TabView ---------------------------------------------------------------- */
+
+/* Moved off the component's inline `style={{ … }}`: an inline style is a value
+   no theme can reach and no consumer can override. The marker deliberately does
+   NOT slide — roving focus moves it on every arrow press, and a sliding marker
+   turns a keyboard traversal into an animation. */
+.le-tabs {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+
+.le-tabs__list {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-1);
+  border-block-end: 1px solid var(--border);
+}
+
+.le-tabs--scrollable .le-tabs__list {
+  overflow-x: auto;
+}
+
+.le-tabs--full-width .le-tab {
+  flex: 1;
+}
+
+.le-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border: 0;
+  border-block-end: 2px solid transparent;
+  background: none;
+  color: var(--dim);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-med);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.le-tab[aria-selected='true'] {
+  color: var(--text);
+  border-block-end-color: var(--accent);
+}
+
+.le-tab[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.le-tab:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: -2px;
+}
+
+.le-tab__ratio {
+  color: var(--dim);
+  font-family: var(--font-mono);
+  font-size: var(--fs-label);
+  font-variant-numeric: tabular-nums;
+}
+
+.le-tabs__panel:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
 }
 
 .le-toast {
@@ -345,4 +558,22 @@
   justify-content: flex-end;
   gap: var(--sp-2);
   margin-top: var(--sp-4);
+}
+
+/* Motion is suppressed wholesale rather than per-animation: a reader who asked
+   for less of it did not mean "less of the ones somebody remembered".
+   LAST IN THE FILE on purpose: a suppression that preceded the rule it
+   suppresses would both lose the cascade and be the first block a reader
+   grepping for `.le-pill` or `[data-consequence]` finds, which is how a test
+   ends up asserting `animation: none` about a primitive's own rule set. */
+@media (prefers-reduced-motion: reduce) {
+  .le-skeleton,
+  .le-spinner,
+  .le-pill__dot[data-pulse] {
+    animation: none;
+  }
+
+  .le-btn[data-consequence]::after {
+    transition: none;
+  }
 }

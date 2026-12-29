@@ -1,5 +1,7 @@
 import { useLayoutEffect, useState, type CSSProperties, type RefObject } from "react";
 
+import { clampIntoBounds, resolvePlacement } from "../style/placement";
+
 const VIEWPORT_PADDING = 8;
 const PANEL_GAP = 6;
 
@@ -55,58 +57,77 @@ export function useAnchoredPanelPosition(
       const viewportWidth = window.innerWidth;
       const viewportHeight = window.innerHeight;
 
+      const bounds = {
+        width: viewportWidth,
+        height: viewportHeight,
+        padding: VIEWPORT_PADDING,
+      };
+      const element = { width: panelRect.width, height: panelRect.height };
+
       let top: number;
       let left: number;
       let triggerRect: DOMRect | null = null;
 
       if (pointX !== undefined && pointY !== undefined) {
-        // No gap. The 6px that is right below a trigger would leave the first
-        // item out from under the cursor.
-        top = pointY;
-        if (top + panelRect.height > viewportHeight - VIEWPORT_PADDING) {
-          const above = top - panelRect.height;
-          // `above` has to fit as well as clear the padding: a point below the
-          // viewport's own bottom edge — a stale rect after a resize, a drag
-          // that left the window — produces an `above` that is positive and
-          // still overruns.
-          top =
-            above >= VIEWPORT_PADDING && above + panelRect.height <= viewportHeight - VIEWPORT_PADDING
-              ? above
-              : Math.max(VIEWPORT_PADDING, viewportHeight - VIEWPORT_PADDING - panelRect.height);
-        }
-        if (top < VIEWPORT_PADDING) top = VIEWPORT_PADDING;
-
-        left = pointX;
-        if (left + panelRect.width > viewportWidth - VIEWPORT_PADDING) {
-          const before = left - panelRect.width;
-          left =
-            before >= VIEWPORT_PADDING && before + panelRect.width <= viewportWidth - VIEWPORT_PADDING
-              ? before
-              : Math.max(VIEWPORT_PADDING, viewportWidth - VIEWPORT_PADDING - panelRect.width);
-        }
-        if (left < VIEWPORT_PADDING) left = VIEWPORT_PADDING;
+        // A point is a zero-size anchor with no gap: the 6px that is right below
+        // a trigger would leave the first item out from under the cursor.
+        //
+        // The two axes are resolved INDEPENDENTLY, which is what this path has
+        // always done — a menu at the bottom-right corner flips up and left, and
+        // each decision is made on its own axis. So each call is given the real
+        // extent on the axis it decides and a zero extent pinned at the padding
+        // on the other, rather than one call whose fit test would let a
+        // horizontal overflow suppress the vertical flip.
+        const vertical = resolvePlacement({
+          anchor: { x: bounds.padding, y: pointY, width: 0, height: 0 },
+          element: { width: 0, height: element.height },
+          gap: 0,
+          bounds,
+          side: "bottom",
+        });
+        const horizontal = resolvePlacement({
+          anchor: { x: pointX, y: bounds.padding, width: 0, height: 0 },
+          element: { width: element.width, height: 0 },
+          gap: 0,
+          bounds,
+          side: "right",
+        });
+        top = vertical.top;
+        left = horizontal.left;
       } else {
         const trigger = triggerRef?.current;
         if (!trigger) return;
         triggerRect = trigger.getBoundingClientRect();
 
-        top = triggerRect.bottom + PANEL_GAP;
-        if (top + panelRect.height > viewportHeight - VIEWPORT_PADDING) {
-          const aboveTop = triggerRect.top - PANEL_GAP - panelRect.height;
-          if (aboveTop >= VIEWPORT_PADDING) {
-            top = aboveTop;
-          } else {
-            top = Math.max(VIEWPORT_PADDING, viewportHeight - VIEWPORT_PADDING - panelRect.height);
-          }
-        }
+        // Axis-isolated, exactly as the point path is and for the same reason:
+        // this path flips vertically and NEVER horizontally, so the vertical
+        // decision must be made on the vertical extent alone. One call carrying
+        // the real width would let a panel wider than its trigger's room
+        // suppress a legitimate flip, and the panel would be clamped onto the
+        // bottom edge instead of opening upwards.
+        //
+        // The anchor's height is read as `bottom - top` rather than as `height`:
+        // the bottom edge is what this path has always hung off.
+        const vertical = resolvePlacement({
+          anchor: {
+            x: bounds.padding,
+            y: triggerRect.top,
+            width: 0,
+            height: triggerRect.bottom - triggerRect.top,
+          },
+          element: { width: 0, height: element.height },
+          gap: PANEL_GAP,
+          bounds,
+          side: "bottom",
+        });
+        top = vertical.top;
 
-        left = align === "right" ? triggerRect.right - panelRect.width : triggerRect.left;
-        if (left + panelRect.width > viewportWidth - VIEWPORT_PADDING) {
-          left = viewportWidth - VIEWPORT_PADDING - panelRect.width;
-        }
-        if (left < VIEWPORT_PADDING) {
-          left = VIEWPORT_PADDING;
-        }
+        // The horizontal answer is a clamp and not a placement: `align` picks
+        // the edge, and an overflow pulls the panel back inside rather than
+        // moving it to the other side of the trigger.
+        const desiredLeft =
+          align === "right" ? triggerRect.right - panelRect.width : triggerRect.left;
+        left = clampIntoBounds({ top: 0, left: desiredLeft }, element, bounds).left;
       }
 
       const nextStyle: CSSProperties = {

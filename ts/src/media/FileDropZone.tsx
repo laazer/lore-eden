@@ -180,6 +180,7 @@ export function FileDropZone({
           size="sm"
           disabled={disabled}
           aria-describedby={[hint ? hintId : '', errors.length ? errorId : ''].filter(Boolean).join(' ') || undefined}
+          consequence="Opens the file picker; nothing is uploaded until you choose a file."
           onClick={() => inputRef.current?.click()}
         >
           {browseLabel}

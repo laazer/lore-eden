@@ -1,0 +1,215 @@
+/*
+ * The form controls: a button, a text input, a select, a textarea, a switch,
+ * a checkbox, and the field that labels one.
+ *
+ * Split out of `controls.css` by component when that sheet passed the 600-line
+ * ceiling. The seam is `inputs.tsx`: everything here is a rule for something
+ * that file renders, and nothing here is anything else.
+ *
+ * Two of this family's rules deliberately stay in `controls.css`: the
+ * visually-hidden utility and the Button consequence tooltip. They are the two
+ * halves of one mechanism — a Button's `consequence` is announced through a
+ * visually-hidden span and drawn through a CSS tooltip — and the hidden-span
+ * utility is not a button rule at all. Splitting the pair across two sheets to
+ * put one half here would hide the only thing about it worth noticing.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: a control is states and composition,
+ * not values. `:hover`, `:active`, `:disabled`, `:focus-visible` and
+ * `[aria-pressed]` each select a different combination of the same tokens, and
+ * which combination belongs to which state is the design — a token is one value
+ * and cannot carry the mapping. The values themselves are all `var()` already.
+ */
+
+.le-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-4);
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-med);
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease-out),
+    border-color var(--t-fast) var(--ease-out), opacity var(--t-fast) var(--ease-out);
+}
+
+.le-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Focus is never removed, only restyled. A control that cannot be seen when
+   focused is unusable by keyboard, and `outline: none` with no replacement is
+   the single most common way a component library breaks that. */
+.le-btn:focus-visible,
+.le-input:focus-visible,
+.le-select:focus-visible,
+.le-switch:focus-visible,
+.le-checkbox:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+.le-btn--primary {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.le-btn--primary:hover:not(:disabled) {
+  background: var(--accent-bright);
+}
+
+.le-btn--ghost {
+  background: transparent;
+  color: var(--text);
+  border-color: var(--border);
+}
+
+.le-btn--ghost:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.le-btn--danger {
+  background: var(--crit);
+  color: var(--on-accent);
+}
+
+.le-btn--sm {
+  padding: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-label);
+}
+
+.le-input,
+.le-select {
+  width: 100%;
+  padding: var(--sp-2) var(--sp-3);
+  background: var(--bg-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+}
+
+.le-input::placeholder {
+  color: var(--dim);
+}
+
+.le-input:disabled,
+.le-select:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.le-input--invalid {
+  border-color: var(--crit);
+}
+
+/* Vertical resize only: a textarea dragged wider than its column pushes the
+   layout sideways, and nothing about prose needs the width. */
+.le-textarea {
+  display: block;
+  resize: vertical;
+  min-height: calc(var(--sp-6) * 2);
+  line-height: 1.5;
+}
+
+.le-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+
+.le-field__label {
+  font-size: var(--fs-label);
+  font-weight: var(--fw-med);
+  color: var(--text);
+}
+
+.le-field__hint {
+  font-size: var(--fs-micro);
+  color: var(--dim);
+}
+
+.le-field__hint--error {
+  color: var(--crit);
+}
+
+.le-switch {
+  appearance: none;
+  position: relative;
+  inline-size: 2.25rem;
+  block-size: 1.25rem;
+  background: var(--border-2);
+  border-radius: var(--r-pill);
+  cursor: pointer;
+  transition: background-color var(--t-fast) var(--ease-out);
+}
+
+.le-switch::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 0.125rem;
+  inset-inline-start: 0.125rem;
+  inline-size: 1rem;
+  block-size: 1rem;
+  background: var(--on-accent);
+  border-radius: 50%;
+  transition: transform var(--t-fast) var(--ease-spring);
+}
+
+.le-switch:checked {
+  background: var(--accent);
+}
+
+.le-switch:checked::after {
+  transform: translateX(1rem);
+}
+
+.le-switch:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.le-switch--sm {
+  inline-size: 1.75rem;
+  block-size: 1rem;
+}
+
+.le-switch--sm::after {
+  inline-size: 0.75rem;
+  block-size: 0.75rem;
+}
+
+.le-switch--sm:checked::after {
+  transform: translateX(0.75rem);
+}
+
+.le-checkbox-row {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
+.le-checkbox {
+  accent-color: var(--accent);
+  inline-size: 1rem;
+  block-size: 1rem;
+  cursor: pointer;
+}
+
+/* Motion is suppressed wholesale rather than per-animation: a reader who asked
+   for less of it did not mean "less of the ones somebody remembered". The
+   Button's consequence tooltip is suppressed by the matching rule in
+   `controls.css`, where the tooltip itself is declared. */
+@media (prefers-reduced-motion: reduce) {
+  .le-btn,
+  .le-switch,
+  .le-switch::after {
+    transition: none;
+  }
+}

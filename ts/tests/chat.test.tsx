@@ -246,6 +246,28 @@ describe('the composer', () => {
     );
   }
 
+  it('names its textarea with something other than a placeholder', () => {
+    /**
+     * `ChatComposer.tsx:113` was named by `placeholder` alone — the one real
+     * defect check 5 of the UX gate finds in this tree (lor-extract-lore-56,
+     * AC5). A placeholder is not a name: it disappears the moment the operator
+     * types, which is exactly when they would need to know what the field is,
+     * and APG rule 4 says so directly.
+     *
+     * Asserted with a placeholder deliberately set to something else, so a
+     * regression to `aria-label={placeholder}` fails rather than passes.
+     */
+    render(<Composer placeholder="Ask anything" />);
+    const input = screen.getByRole('textbox');
+    const named =
+      input.hasAttribute('aria-label') ||
+      input.hasAttribute('aria-labelledby') ||
+      (input.id !== '' && document.querySelector(`label[for="${input.id}"]`) !== null);
+    expect(named).toBe(true);
+    expect(input).toHaveAccessibleName();
+    expect(input.getAttribute('aria-label')).not.toBe('Ask anything');
+  });
+
   it('is fully controlled', () => {
     const onChange = vi.fn();
     render(<Composer value="draft" onChange={onChange} />);

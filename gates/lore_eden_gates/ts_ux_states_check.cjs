@@ -2,7 +2,7 @@
 /**
  * Keep the app usable by the person in front of it.
  *
- * These four shapes are the mechanical half of policy/ux-definition-of-done.md;
+ * These five shapes are the mechanical half of policy/ux-definition-of-done.md;
  * the rest of that checklist is a reading, not something a gate can decide.
  *
  * The silent-failure gate covers the failure path: an error the user never
@@ -26,6 +26,11 @@
  *   4. A fetched list rendered with .map() in a file that never handles the
  *      empty case. Zero rows and a blank pane are the same picture, and the
  *      user cannot tell "none yet" from "it broke".
+ *   5. An <input>, <select> or <textarea> that nothing can name. Check 1 covers
+ *      <button> and <a>; a raw form control with no accessible name passes all
+ *      four, which is how a textarea named only by its placeholder sat in a tree
+ *      whose UX gate was green. A placeholder is not a name: it disappears the
+ *      moment the operator types, which is exactly when they would need it.
  *
  * A case that is genuinely fine says so, in a comment, with a reason:
  *
@@ -68,6 +73,22 @@ const NATIVELY_INTERACTIVE = new Set([
 
 // Attributes that give an element an accessible name.
 const NAMING_ATTRS = new Set(["aria-label", "aria-labelledby", "title"]);
+
+// The form controls check 5 asks for a name. `option` is deliberately absent:
+// it is named by its own text content, and demanding an aria-label on every one
+// would be forty findings per select.
+const NAMEABLE_FORM_CONTROLS = new Set(["input", "select", "textarea"]);
+
+// Input types whose accessible name comes from `value`. Each is a button
+// written as an input, and asking for an aria-label on one asks for the name
+// twice.
+const VALUE_NAMED_INPUT_TYPES = new Set(["submit", "button", "reset"]);
+
+// Input types that are not in the accessibility tree to be named. `hidden` is
+// the HTML spelling of what `aria-hidden` says in ARIA, and there is at least
+// one in most forms: it carries a CSRF token or a form key and is addressed by
+// name, never by a label.
+const UNTREED_INPUT_TYPES = new Set(["hidden"]);
 
 // Attributes by which a *child* names the control it sits in: accessible-name
 // computation takes a child's own label, and an image's `alt`, as the text it
@@ -387,6 +408,178 @@ function backdropWithoutEscapeErrors(filePath, ast, added, waivers, content) {
   return found;
 }
 
+/**
+ * What one attribute says about a name: nothing, nothing useful, a name, or
+ * something this gate cannot read.
+ *
+ * `absent` and `empty` are kept apart because they are different claims and the
+ * gate already makes the distinction elsewhere: `alt=""` is pinned as the
+ * explicit "decorative, and names nothing". An `aria-label=""` — or one holding
+ * a space — is the same claim about the same kind of attribute, and a detector
+ * keyed on PRESENCE accepts it. That loophole matters because
+ * `aria-label={t(key)}` resolves to `""` for every key a translation file is
+ * missing, so a whole form goes unnamed without one line of it looking wrong.
+ */
+function attributeState(opening, wanted) {
+  const attr = findAttribute(opening, wanted);
+  if (!attr) return "absent";
+  const value = attr.value;
+  // A bare attribute (`aria-hidden`) has no value node and is `true`.
+  if (value === null || value === undefined) return "text";
+  if (value.type === "Literal") {
+    return String(value.value).trim() === "" ? "empty" : "text";
+  }
+  if (value.type === "JSXExpressionContainer") {
+    const inner = value.expression;
+    if (inner && inner.type === "Literal") {
+      return String(inner.value).trim() === "" ? "empty" : "text";
+    }
+  }
+  return "unknown";
+}
+
+/** `<input>`, `<select>`, `<textarea>` — the controls check 5 asks for a name. */
+function isNameableFormControl(node) {
+  return (
+    node.type === "JSXElement" &&
+    NAMEABLE_FORM_CONTROLS.has(elementName(node.openingElement)) &&
+    isIntrinsic(elementName(node.openingElement))
+  );
+}
+
+/**
+ * Whether a `<label>` carries words: true, false, or null when its text is an
+ * expression this gate cannot read.
+ *
+ * `<label><span>{t('branch')}</span><input/></label>` is the ordinary
+ * internationalised form, and a gate that cannot tell must not accuse — the same
+ * rule {@link hasOwnText} already applies to check 1.
+ */
+function labelNames(labelNode, icons) {
+  return hasOwnText(labelNode, icons);
+}
+
+/**
+ * Every `<label htmlFor="x">` in the file: the id it points at, and whether it
+ * has words.
+ *
+ * Matched on the id and not on the mere presence of a label somewhere in the
+ * file — two controls and one label is the shape that would otherwise pass both.
+ * A label whose `htmlFor` is an expression is reported through `unknownTarget`,
+ * because it could be pointing at any of them.
+ */
+function explicitLabels(ast, icons) {
+  const byId = new Map();
+  let unknownTarget = false;
+  walk(ast, (node) => {
+    if (node.type !== "JSXElement" || elementName(node.openingElement) !== "label") return true;
+    const state = attributeState(node.openingElement, "htmlFor");
+    if (state === "absent") return true;
+    if (state !== "text") {
+      unknownTarget = true;
+      return true;
+    }
+    byId.set(attributeValue(node.openingElement, "htmlFor"), labelNames(node, icons));
+    return true;
+  });
+  return { byId, unknownTarget };
+}
+
+/**
+ * Walk the tree carrying the `<label>` elements each node sits inside.
+ *
+ * `walk` has no parent links, and an implicit label does not have to wrap
+ * DIRECTLY: `<label><span>…</span><input/></label>` is the ordinary styled form
+ * of the construct, and a check that looked only at a label's immediate children
+ * would report the kit's own markup.
+ */
+function walkInsideLabels(node, labels, visit) {
+  if (!node || typeof node.type !== "string") return;
+  visit(node, labels);
+  const nested =
+    node.type === "JSXElement" && elementName(node.openingElement) === "label"
+      ? labels.concat([node])
+      : labels;
+  for (const key of Object.keys(node)) {
+    if (key === "parent" || key === "loc") continue;
+    const value = node[key];
+    if (Array.isArray(value)) {
+      for (const child of value) walkInsideLabels(child, nested, visit);
+    } else if (value && typeof value.type === "string") {
+      walkInsideLabels(value, nested, visit);
+    }
+  }
+}
+
+/** 5. A form control nothing can name. */
+function unnamedFormControlErrors(filePath, ast, added, waivers) {
+  const icons = iconImports(ast);
+  const { byId, unknownTarget } = explicitLabels(ast, icons);
+  const found = [];
+
+  walkInsideLabels(ast, [], (node, labels) => {
+    if (!isNameableFormControl(node)) return;
+    const opening = node.openingElement;
+    const name = elementName(opening);
+
+    const start = node.loc.start.line;
+    const end = node.loc.end.line;
+    if (!spanTouched(added, start, end)) return;
+    if (waivers.waived(node)) return;
+
+    const { names, hasSpread } = attributeNames(opening);
+    // The name may arrive from the caller wholesale — which is the whole of
+    // `controls/inputs.tsx` — and a gate that cannot tell must not accuse. The
+    // same rule check 1 already applies to a spread.
+    if (hasSpread) return;
+
+    // Not in the accessibility tree, so there is nothing to name. Demanding a
+    // name for a control `aria-hidden` removes is asking for the opposite of
+    // what the attribute means.
+    if (names.has("aria-hidden") && attributeValue(opening, "aria-hidden") !== "false") return;
+
+    const type = attributeState(opening, "type");
+    // An unreadable `type` could be `hidden` or `submit`, both of which are
+    // exempt below. Leniency on the attribute the gate cannot read, not on the
+    // name.
+    if (type === "unknown") return;
+    const typeValue = attributeValue(opening, "type");
+    if (UNTREED_INPUT_TYPES.has(typeValue)) return;
+    // The browser renders its own localised "Submit" for a valueless one, which
+    // is not a name this form chose.
+    if (VALUE_NAMED_INPUT_TYPES.has(typeValue) && attributeState(opening, "value") !== "absent") {
+      if (attributeState(opening, "value") !== "empty") return;
+    }
+
+    const attrNamed = [...NAMING_ATTRS].some((attr) => {
+      const state = attributeState(opening, attr);
+      return state === "text" || state === "unknown";
+    });
+    if (attrNamed) return;
+
+    // A label the control sits inside, at any depth.
+    if (labels.some((label) => labelNames(label, icons) !== false)) return;
+
+    // A label pointing at it by id. An `id` ALONE is not a name: it is what a
+    // label points at, and it is the one attribute an unlabelled control always
+    // has, because something has to address it.
+    const idState = attributeState(opening, "id");
+    if (idState === "unknown" || unknownTarget) {
+      if (names.has("id")) return;
+    }
+    if (idState === "text" && byId.get(attributeValue(opening, "id")) !== false) {
+      if (byId.has(attributeValue(opening, "id"))) return;
+    }
+
+    found.push(
+      `${filePath}:${start}: <${name}> has no accessible name — a screen reader announces ` +
+        `it with no label, and a placeholder disappears the moment the operator types; add ` +
+        `an aria-label, an aria-labelledby, or a <label> that points at it`,
+    );
+  });
+  return found;
+}
+
 /** Identifiers bound to an array literal in this file — handwritten, never surprising. */
 function literalArrayNames(ast) {
   const names = new Set();
@@ -453,6 +646,7 @@ function gradedConstructs(ast) {
   walk(ast, (node) => {
     if (
       isNameableControl(node) ||
+      isNameableFormControl(node) ||
       isClickableNonControl(node) ||
       isClickBackdrop(node) ||
       isRenderingMap(node)
@@ -502,7 +696,7 @@ runGate({
   title: "user-experience",
   suffixes: [".ts", ".tsx"],
   footer: [
-    "These four are the mechanical half of policy/ux-definition-of-done.md; " +
+    "These five are the mechanical half of policy/ux-definition-of-done.md; " +
       "the rest of that checklist is a reading.",
   ],
   grade: ({ repoRoot }, { files, touched }) => {
@@ -518,6 +712,7 @@ runGate({
       errors.push(...keyboardUnreachableErrors(filePath, ast, added, waivers));
       errors.push(...backdropWithoutEscapeErrors(filePath, ast, added, waivers, content));
       errors.push(...missingEmptyStateErrors(filePath, ast, added, waivers, content));
+      errors.push(...unnamedFormControlErrors(filePath, ast, added, waivers));
       errors.push(
         ...waivers.shortWaiverFindings(added, filePath, "say why this is right for the person using it"),
       );

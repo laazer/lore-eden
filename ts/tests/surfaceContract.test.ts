@@ -89,7 +89,7 @@ describe('surface.ts is the public/internal split (AC2)', () => {
     expect(malformed).toEqual([]);
   });
 
-  it('keeps util internal', async () => {
+  it('keeps util and the fixture gallery internal', async () => {
     // `components` was the second internal directory when this test was
     // written, and AC10 dissolves it into `src/controls/` in the same change:
     // a list naming it would then name a directory that does not exist, which
@@ -97,9 +97,18 @@ describe('surface.ts is the public/internal split (AC2)', () => {
     // own `no longer has a src/components directory` makes impossible. One
     // internal directory is left, and the count still adds up — 19 public
     // areas plus `util` is the 20 the scan control requires.
+    //
+    // `gallery` is the second (lor-extract-lore-56). It lives INSIDE `src/`
+    // rather than beside it because `ts_primitive_census_check.cjs` refuses a
+    // primitive with no importer under `src` — a barrel re-export is not an
+    // importer and a test is not an importer — so the gallery is what makes the
+    // five new primitives legal. It is internal rather than public for the
+    // opposite reason: it is a dev surface, tsup builds no entry for it, and a
+    // consumer that could pin `./gallery` would be pinning our fixtures.
     const { PUBLIC_SUBPATHS, INTERNAL_DIRS } = await loadSurface();
-    expect([...INTERNAL_DIRS].sort()).toEqual(['util']);
+    expect([...INTERNAL_DIRS].sort()).toEqual(['gallery', 'util']);
     expect(PUBLIC_SUBPATHS.map((entry) => entry.dir)).not.toContain('util');
+    expect(PUBLIC_SUBPATHS.map((entry) => entry.dir)).not.toContain('gallery');
   });
 
   it('tiers sockets and instances as adapters, and nothing else', async () => {

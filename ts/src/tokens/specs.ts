@@ -233,6 +233,94 @@ const statusSpecs = define({
   },
 });
 
+// ── The status triad ──────────────────────────────────────────────────
+//
+// A tinted pill is three values from one family: the word in `--<status>`, a
+// soft fill under it, and a border around it. The fill mixes into `var(--bg)`
+// rather than into `transparent` so it is OPAQUE — the text/fill ratio is then
+// a fixed measured number instead of a function of whichever surface the pill
+// landed on. Mixed into transparent, dark crit on a `--surface` card measures
+// 4.35:1 and dark info 4.51:1, both at or under AA's 4.5:1 line for the 11.5px
+// `--fs-label` a chip is drawn at.
+//
+// 12% rather than 14%: at 14% the deepened light crit lands on 4.50:1, inside
+// rounding of the threshold. At 12% every pair clears 5.0:1.
+//
+// `origin` is `owned` for all eight. A `color-mix()` over our own token is a
+// literal we control; `derived` is reserved for the `var(--host-x, …)` hook a
+// consumer is meant to reach into.
+
+// Written out rather than built by a helper: `css_organization_check.py` reads
+// this table with a `css: "--x", value: "…"` regex to know which custom
+// properties exist, so a computed value makes the token invisible to the gate
+// and every `var()` naming it reads as undefined.
+const statusTriadSpecs = define({
+  okSoft: {
+    css: "--ok-soft",
+    value: "color-mix(in srgb, var(--ok) 12%, var(--bg))",
+    origin: "owned",
+    job: "The fill behind a chip or pill that reports success, with --ok as its text.",
+    notFor:
+      "Carrying the meaning on its own: the fill against --bg is under the 3:1 a " +
+      "non-text indicator needs, and the pair only measures 5.07:1 because the word is --ok.",
+  },
+  okBorder: {
+    css: "--ok-border",
+    value: "color-mix(in srgb, var(--ok) 38%, var(--bg))",
+    origin: "owned",
+    job: "The outline around an --ok-soft chip, so every tone has one silhouette.",
+    notFor: "A focus ring, which is --accent-bright at 2px and must not be tone-dependent.",
+  },
+  infoSoft: {
+    css: "--info-soft",
+    value: "color-mix(in srgb, var(--info) 12%, var(--bg))",
+    origin: "owned",
+    job: "The fill behind a chip reporting neutral news — queued, pending, running.",
+    notFor:
+      "A surface a reader reads a paragraph on: the --info pair measures 5.02:1, " +
+      "which is a chip's ratio and not a page's.",
+  },
+  infoBorder: {
+    css: "--info-border",
+    value: "color-mix(in srgb, var(--info) 38%, var(--bg))",
+    origin: "owned",
+    job: "The outline around an --info-soft chip.",
+    notFor: "A divider between rows, which is --border and carries no state.",
+  },
+  warnSoft: {
+    css: "--warn-soft",
+    value: "color-mix(in srgb, var(--warn) 12%, var(--bg))",
+    origin: "owned",
+    job: "The fill behind a chip that needs attention but has not failed.",
+    notFor:
+      "A chip whose text is --text rather than --warn: the measured 5.05:1 is the " +
+      "pair, and swapping the text throws the number away.",
+  },
+  warnBorder: {
+    css: "--warn-border",
+    value: "color-mix(in srgb, var(--warn) 38%, var(--bg))",
+    origin: "owned",
+    job: "The outline around a --warn-soft chip.",
+    notFor: "A warning's own glyph or rule, which needs the full --warn to read.",
+  },
+  critSoft: {
+    css: "--crit-soft",
+    value: "color-mix(in srgb, var(--crit) 12%, var(--bg))",
+    origin: "owned",
+    job: "The fill behind a chip reporting a failure or a block.",
+    notFor:
+      "A banner a person is meant to act on from across the room: at 5.02:1 with " +
+      "--crit text it is a chip, and a chip is not an alarm.",
+  },
+  critBorder: {
+    css: "--crit-border",
+    value: "color-mix(in srgb, var(--crit) 38%, var(--bg))",
+    origin: "owned",
+    job: "The outline around a --crit-soft chip.",
+    notFor: "An input's invalid border, which is the full --crit so it reads at a glance.",
+  },
+});
+
 // ── Text ──────────────────────────────────────────────────────────────
 
 const textSpecs = define({
@@ -476,6 +564,102 @@ const radiusSpecs = define({
   },
 });
 
+// ── Role-named radii ──────────────────────────────────────────────────
+//
+// Aliases, not new geometry. Each name is the role the scale's own `job` field
+// already describes: `--r-lg` says "a card, a pane shell" and `--r-md` says
+// "buttons, inputs and menu panels — the default radius", which is what
+// `.le-btn` and `.le-input` already draw with. The role name lets a consumer
+// ask "what radius is a card" without having to know which rung that is.
+//
+// `instances.css` draws its list row at `--r-md` rather than `--r-lg`. The role
+// name makes that visible; correcting it is a visual change this table does not
+// make.
+
+const roleRadiusSpecs = define({
+  radiusCard: {
+    css: "--radius-card",
+    value: "var(--r-lg)",
+    origin: "owned",
+    job: "The radius of a card, an Item row, or any list-item surface.",
+    notFor: "A control inside that card, which echoes the container's curve.",
+  },
+  radiusControl: {
+    css: "--radius-control",
+    value: "var(--r-md)",
+    origin: "owned",
+    job: "The radius of a button, an input, a select or a menu panel.",
+    notFor: "A pill, whose whole shape is the radius and which takes --r-pill.",
+  },
+});
+
+// ── The sidebar namespace ─────────────────────────────────────────────
+//
+// Eight members, every one a value `src/shell/NavRail.tsx` and `shell.css`
+// already hardcode. Nothing here is invented, which is why this is decidable
+// rather than a guess. The namespace exists so a consumer can restyle its rail
+// without overriding `--chrome` application-wide, which is the only thing it
+// can do today.
+
+const sidebarSpecs = define({
+  sidebarBg: {
+    css: "--sidebar-bg",
+    value: "var(--chrome)",
+    origin: "owned",
+    job: "The rail's own background, behind every nav row.",
+    notFor: "The page beside the rail, which is --bg and must read as content.",
+  },
+  sidebarBorder: {
+    css: "--sidebar-border",
+    value: "var(--border)",
+    origin: "owned",
+    job: "The rule separating the rail from the page it sits beside.",
+    notFor: "A divider between nav rows; the rail separates by spacing, not rules.",
+  },
+  sidebarItemFg: {
+    css: "--sidebar-item-fg",
+    value: "var(--dim)",
+    origin: "owned",
+    job: "The label colour of a nav row that is not the current one.",
+    notFor: "A row the operator is on, which takes --sidebar-item-fg-active.",
+  },
+  sidebarItemFgActive: {
+    css: "--sidebar-item-fg-active",
+    value: "var(--text)",
+    origin: "owned",
+    job: "The label colour of the nav row the operator is currently on.",
+    notFor: "Every row at once, which would leave the selection unreadable.",
+  },
+  sidebarItemHover: {
+    css: "--sidebar-item-hover",
+    value: "var(--chrome-2)",
+    origin: "owned",
+    job: "The fill a nav row takes under the pointer.",
+    notFor: "The selected row's fill, which the marker reinforces rather than replaces.",
+  },
+  sidebarMarker: {
+    css: "--sidebar-marker",
+    value: "var(--accent)",
+    origin: "owned",
+    job: "The leading-edge bar marking the nav row the operator is on.",
+    notFor: "A hover indication; a marker that moves with the pointer means nothing.",
+  },
+  sidebarWidth: {
+    css: "--sidebar-width",
+    value: "200px",
+    origin: "owned",
+    job: "The rail's width once it is expanded and showing labels.",
+    notFor: "A content pane, which is sized by resolvePaneSize and by its container.",
+  },
+  sidebarWidthCollapsed: {
+    css: "--sidebar-width-collapsed",
+    value: "72px",
+    origin: "owned",
+    job: "The rail's width while it shows icons alone.",
+    notFor: "A hidden rail: at this width the rail is still there and still reachable.",
+  },
+});
+
 // ── Shadows ───────────────────────────────────────────────────────────
 
 const shadowsSpecs = define({
@@ -499,6 +683,42 @@ const shadowsSpecs = define({
     origin: "owned",
     job: "The one element the operator is being pointed at right now.",
     notFor: "A focus ring; a glow is a state, a ring is where the keyboard is.",
+  },
+});
+
+// ── Named elevation surfaces ──────────────────────────────────────────
+//
+// Three role names over values the kit already draws, so a consumer asking
+// "what colour is a menu" does not have to know that a menu is `--surface`
+// wearing `--sh-float`. A numbered scale (`--elevation-0..3`) was rejected: a
+// number invites a fourth level nobody has drawn, and this kit has three.
+//
+// `--surface-floating` and `--surface-raised` resolve to the same value on
+// purpose. The elevation IS the shadow; the surface colour is shared, and
+// saying so in two names is more honest than inventing a fourth paint to make
+// the scale look graduated.
+
+const elevationSpecs = define({
+  surfaceSunken: {
+    css: "--surface-sunken",
+    value: "var(--bg-2)",
+    origin: "owned",
+    job: "A well below the page: an input's field, a code block, a track.",
+    notFor: "A panel laid over the page, which reads as raised rather than cut in.",
+  },
+  surfaceRaised: {
+    css: "--surface-raised",
+    value: "var(--surface)",
+    origin: "owned",
+    job: "A card or a pane sitting on the page, with --sh-card under it.",
+    notFor: "A menu or a dialog, which float and take --surface-floating.",
+  },
+  surfaceFloating: {
+    css: "--surface-floating",
+    value: "var(--surface)",
+    origin: "owned",
+    job: "A menu, a tooltip or a dialog panel, lifted by --sh-float.",
+    notFor: "A card in a list, which is raised rather than floating over anything.",
   },
 });
 
@@ -597,11 +817,15 @@ export const tokenSpecs = {
   ...linesSpecs,
   ...accentSpecs,
   ...statusSpecs,
+  ...statusTriadSpecs,
   ...textSpecs,
   ...typographySpecs,
   ...spacingSpecs,
   ...radiusSpecs,
+  ...roleRadiusSpecs,
   ...shadowsSpecs,
+  ...elevationSpecs,
+  ...sidebarSpecs,
   ...motionSpecs,
   ...overlaySpecs,
 } as const;
@@ -633,9 +857,15 @@ export const lightTokenValues: Partial<Record<TokenKey, string>> = {
   accent: "#149a59",
   accentBright: "#18b066",
   accentDeep: "#0d7040",
-  ok: "#18b066",
-  warn: "#c47e12",
-  crit: "#e23a4e",
+  // The four status hues deepen in light mode, and --info gains an override it
+  // has never had. As a chip — `--<status>` text on a `--<status>-soft` fill —
+  // the shipped values measure 2.27:1 (ok), 2.29:1 (info), 2.65:1 (warn) and
+  // 3.24:1 (crit) against the 4.5:1 that 11.5px text needs. Deepened, the four
+  // pairs measure 5.07:1, 5.02:1, 5.05:1 and 5.02:1.
+  ok: "#0f6b3e",
+  info: "#0058c6",
+  warn: "#83540c",
+  crit: "#b51b2d",
   text: "#1d1830",
   dim: "rgba(29,24,48,.62)",
   faint: "rgba(29,24,48,.40)",

@@ -27,18 +27,29 @@ import {
  * present proves the string is present.
  */
 
+/**
+ * Every `<Button>` below carries a `consequence` because the prop is required
+ * (lor-extract-lore-56, AC3) — a sentence naming what the action does and what
+ * it leaves behind, not a restatement of the label. `tsc --noEmit` over `src`
+ * and `tests` is the proof that walks every call site, so a test file is a call
+ * site like any other.
+ */
 describe('Button', () => {
   it('defaults its type to button', () => {
     // HTML defaults it to submit, so a button inside a form that omits it
     // submits — a bug that presents as a routing problem.
-    render(<Button>Save</Button>);
+    render(<Button consequence="Writes the draft; the previous version is kept in history.">Save</Button>);
     expect(screen.getByRole('button')).toHaveAttribute('type', 'button');
   });
 
   it('does not fire onClick while disabled', () => {
     const onClick = vi.fn();
     render(
-      <Button disabled onClick={onClick}>
+      <Button
+        disabled
+        onClick={onClick}
+        consequence="Writes the draft; the previous version is kept in history."
+      >
         Save
       </Button>,
     );
@@ -51,7 +62,9 @@ describe('Button', () => {
       const ref = useRef<HTMLButtonElement>(null);
       return (
         <>
-          <Button ref={ref}>Save</Button>
+          <Button ref={ref} consequence="Writes the draft; the previous version is kept in history.">
+            Save
+          </Button>
           <button onClick={() => ref.current?.focus()}>focus it</button>
         </>
       );
@@ -62,7 +75,11 @@ describe('Button', () => {
   });
 
   it('passes arbitrary button attributes through', () => {
-    render(<Button aria-expanded>Menu</Button>);
+    render(
+      <Button aria-expanded consequence="Opens the menu; nothing is changed until you pick an item.">
+        Menu
+      </Button>,
+    );
     expect(screen.getByRole('button')).toHaveAttribute('aria-expanded', 'true');
   });
 });

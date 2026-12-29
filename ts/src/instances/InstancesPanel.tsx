@@ -111,7 +111,13 @@ export function InstancesPanel({
     <section className="le-instances" aria-labelledby="le-instances-heading" aria-busy={state.loading}>
       <header className="le-instances__header">
         <h2 id="le-instances-heading">{heading}</h2>
-        <Button ref={refreshRef} variant="ghost" size="sm" onClick={() => void state.refresh()}>
+        <Button
+          ref={refreshRef}
+          variant="ghost"
+          size="sm"
+          consequence="Re-reads the registry; no instance is started or stopped."
+          onClick={() => void state.refresh()}
+        >
           Refresh
         </Button>
       </header>

@@ -6,6 +6,7 @@
   "ungated_globs": {
     "*.md": "prose; there is no markdown linter this repo has agreed to, and a gate nobody agrees with is one people bypass",
     "LICENSE": "verbatim licence text, which must not be edited to satisfy anything",
-    ".gitignore": "a list of path patterns; there is no assertion to make about one that git itself does not already make"
+    ".gitignore": "a list of path patterns; there is no assertion to make about one that git itself does not already make",
+    "*.html": "the fixture gallery's dev host page (ts/gallery-host/index.html): a title, a mount point and one module script, served by vite and packed by nothing. The assertions worth making about it are that the gallery mounts and that every state is reachable, and ts/tests/gallery.test.tsx and galleryContract.test.ts make both against the components rather than against the markup"
   }
 }

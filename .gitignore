@@ -28,3 +28,7 @@ coverage.xml
 # loregarden's .gitignore. Untracked and unignored, it trips the handoff gate
 # ("recorded paths are uncommitted") on every ticket branch.
 .loregarden/
+
+# The fixture gallery's production build (ts/vite.config.ts). A dev artifact:
+# nothing packs it, and `npm run gallery` serves from source.
+ts/gallery-dist/

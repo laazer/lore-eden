@@ -34,7 +34,20 @@ export interface ConfirmDialogProps {
   /** What will happen, in a sentence or two. */
   description?: React.ReactNode;
   confirmLabel: string;
+  /**
+   * What confirming does AND what it leaves behind, for the confirm button's
+   * `consequence`. Required, because it is the one sentence only the caller
+   * knows: a generic default here would put the same words under every
+   * destructive action in the product.
+   */
+  confirmConsequence: string;
   cancelLabel?: string;
+  /**
+   * What cancelling does. Defaulted, because for this dialog it genuinely is
+   * the same answer every time — the dialog closes and nothing is changed —
+   * and a caller whose cancel does something else overrides it.
+   */
+  cancelConsequence?: string;
   /** Label for the reason field. Omit for a dialog that asks for none. */
   reasonLabel?: string;
   /** Styles the confirm button as destructive. */
@@ -60,7 +73,9 @@ export function ConfirmDialog({
   title,
   description,
   confirmLabel,
+  confirmConsequence,
   cancelLabel = 'Cancel',
+  cancelConsequence = 'Closes this dialog; nothing is changed.',
   reasonLabel,
   danger = false,
   busy = false,
@@ -99,10 +114,20 @@ export function ConfirmDialog({
           </label>
         ) : null}
         <div className="le-dialog-actions">
-          <Button variant="ghost" disabled={busy} onClick={onCancel}>
+          <Button
+            variant="ghost"
+            disabled={busy}
+            consequence={cancelConsequence}
+            onClick={onCancel}
+          >
             {cancelLabel}
           </Button>
-          <Button type="submit" variant={danger ? 'danger' : 'primary'} disabled={blocked}>
+          <Button
+            type="submit"
+            variant={danger ? 'danger' : 'primary'}
+            disabled={blocked}
+            consequence={confirmConsequence}
+          >
             {confirmLabel}
           </Button>
         </div>

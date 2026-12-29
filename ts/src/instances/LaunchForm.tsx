@@ -99,7 +99,12 @@ export function LaunchForm({ templates, launching, onLaunch }: LaunchFormProps):
           onChange={(value) => setParam(param.key, value)}
         />
       ))}
-      <Button type="submit" disabled={launching || missing.length > 0} aria-busy={launching}>
+      <Button
+        type="submit"
+        disabled={launching || missing.length > 0}
+        aria-busy={launching}
+        consequence="Starts a process and takes a port; it keeps running until you stop it."
+      >
         {launching ? 'Launching…' : 'Launch'}
       </Button>
     </form>

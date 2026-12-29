@@ -482,3 +482,32 @@
 .pane-chat-primitive .lg-primitive-workflow-flow {
   height: 180px;
 }
+
+/* --- ResizablePane -------------------------------------------------------- */
+
+/* The pane's own width is NOT transitioned. Resizing one is a drag, which is
+   direct manipulation: an animated width lags the pointer, and animating width
+   relayouts the page every frame. */
+.le-pane-resizable {
+  flex: 0 0 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+}
+
+/* The first measured paint is the final value.
+   A consumer that DOES transition this pane — a collapse toggle, a layout
+   preset — gets its first paint suppressed by the kit rather than having to
+   remember to suppress it: the width is committed while any transition is dead,
+   and `ResizablePane` removes the marker in the same layout effect that forced
+   the reflow. Without it the pane is seen sliding in from a provisional width on
+   mount, once per mount, forever, and every caller has to know that. */
+.le-pane-resizable[data-settling] {
+  transition: none;
+}
+
+.le-pane-resizable__pending {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+}

@@ -19,6 +19,7 @@ import {
   overlay,
   radius,
   shadows,
+  sidebar,
   spacing,
   tokenSpecs,
   tokens,
@@ -33,7 +34,14 @@ describe('the table', () => {
   it('carries every token exactly once', () => {
     // 58 at fd026c2; the Dialog shell's `--scrim-tint` and `--scrim-backdrop`
     // are the two that make it 60 (lor-what-new-67, R7's 7a).
-    expect(keys.length).toBe(60);
+    //
+    // 81 with AC4's twenty-one (lor-extract-lore-56): eight status triad
+    // members (`--<status>-soft` and `--<status>-border` for ok, info, warn and
+    // crit), two role-named radii, the eight `--sidebar-*` members and three
+    // elevation role names. The breakdown is pinned member by member in
+    // `statusTriad.test.ts`; this is the count, so a twenty-second token
+    // arriving unannounced fails here rather than passing quietly.
+    expect(keys.length).toBe(81);
     expect(new Set(keys).size).toBe(keys.length);
   });
 
@@ -144,6 +152,13 @@ describe('category views', () => {
       // than a home in an existing one. The union must equal the whole table,
       // so a new group needs an edit in BOTH `categories.ts` and here.
       ...Object.keys(overlay),
+      // The rail's own namespace (lor-extract-lore-56, AC4). An eighth view
+      // for the same reason as the seventh: `--sidebar-width` is a width and
+      // `--sidebar-bg` is a colour, so the eight members do not share a home in
+      // any existing view, and a namespace split across four of them is not a
+      // namespace. The triad members join `status`, the role-named radii join
+      // `radius` and the three elevation names join `surfaces`.
+      ...Object.keys(sidebar),
     ]);
     expect(categorised.size).toBe(keys.length);
   });

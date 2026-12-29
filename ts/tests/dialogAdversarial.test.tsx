@@ -284,6 +284,7 @@ describe('the trap holds a dialog whose controls are all turned off (R5)', () =>
           busy
           title="Discredit this learning?"
           confirmLabel="Discredit"
+          confirmConsequence="Withdraws the learning from every future briefing; the record stays readable."
           onCancel={() => undefined}
           onConfirm={() => undefined}
         />
