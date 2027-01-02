@@ -49,7 +49,17 @@ import { GALLERY_FIXTURES, Gallery } from '../src/gallery';
 import type { GalleryFixture } from '../src/gallery';
 import { STATUS_PILL_STATUSES } from '../src/controls';
 
-/** The nine the ticket's title names, plus Button, which D16's table includes. */
+/**
+ * The nine the ticket's title names, plus Button, which D16's table includes.
+ *
+ * `uicolorpicker` added by lor-what-new-75: `ts_primitive_census_check.cjs`
+ * refuses a primitive with no importer under `src`, and the allowlist it grades
+ * against may only shrink — so a newly published component earns its place by
+ * being mounted here, which `galleryContract.test.ts` records as what makes
+ * Card, StatusPill, CountBadge, Empty and Item legal. The content picker is not
+ * here: it owns a pointer gesture and a clipboard, which a static fixture page
+ * does not exercise.
+ */
 const EXPECTED_FIXTURES = [
   'badge',
   'button',
@@ -61,6 +71,7 @@ const EXPECTED_FIXTURES = [
   'skeleton',
   'statuspill',
   'tabview',
+  'uicolorpicker',
 ];
 
 function openFixture(id?: string): void {

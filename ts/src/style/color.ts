@@ -203,3 +203,37 @@ export class EasyColor {
     return new EasyColor(hex, 'hex').contrastingColor().toHex();
   }
 }
+
+// ── Contrast, as one number measured one way ──────────────────────────
+
+/**
+ * The floor a UI colour pair has to clear: WCAG 2.2 SC 1.4.3, AA, normal text.
+ *
+ * Not 7:1. That is SC 1.4.6 (AAA), a level this kit does not claim, and this
+ * palette's light mode tops out at 6.65:1 — an AAA floor would ship a UI
+ * palette with no danger accent in either theme. A call site that wants AAA
+ * passes `minRatio={7}` to `uiColorPair` and accepts a smaller set.
+ */
+export const UI_PAIR_CONTRAST_FLOOR = 4.5;
+
+/**
+ * The WCAG contrast ratio of two colours, 1–21.
+ *
+ * A **delegate** to `tinycolor.readability`, deliberately: the library already
+ * implements the formula, its stale 0.03928 luminance threshold is bit-identical
+ * to WCAG's 0.04045 for every 8-bit channel, and a second implementation would
+ * give this kit two answers to one question. Siblings that need a ratio import
+ * this rather than writing their own.
+ *
+ * **It measures what it is given, and it cannot see alpha or validity.**
+ * `readability('rgba(255,255,255,0)', '#000000')` is 21 and
+ * `readability('garbage', '#ffffff')` is 21, because an unparseable colour is
+ * silently black. Those are properties of the measurement, not defects to patch
+ * here — a ratio function that threw would stop being a measurement. The policy
+ * that makes a number *mean* something lives in `controls/colorPair`'s
+ * `uiColorPair`, which is the only constructor of a measured pair and refuses a
+ * translucent or unparseable member before measuring it.
+ */
+export function contrastRatio(a: string, b: string): number {
+  return tinycolor.readability(a, b);
+}

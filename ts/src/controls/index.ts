@@ -12,6 +12,8 @@ export * from './ToastHost';
 export * from './ConfirmDialog';
 export * from './color';
 export * from './colorHex';
+export * from './colorArea';
+export * from './colorPair';
 export * from './meter';
 export * from './trend';
 export { TabView, TAB_DIVIDER, reconcileSelection } from './TabView';

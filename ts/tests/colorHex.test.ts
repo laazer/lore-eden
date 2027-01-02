@@ -6,13 +6,23 @@
  * rename `normalizeHexForBuildOption` → `normalizeHex`. The block at the end is
  * new: the defect the extraction exposed, each case failing against the source.
  */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  alphaOf,
+  byteFromUnitAlpha,
   copyHexToClipboard,
   findHexInText,
+  hex8,
   hexForColorInput,
+  isHex6,
+  isHex8,
+  isHexColor,
   normalizeHex,
   readHexFromClipboard,
+  rgbHexOf,
   sanitizeHex,
 } from "../src/controls/colorHex";
 
@@ -305,14 +315,21 @@ describe("readHexFromClipboard — Clipboard API Edge Cases", () => {
       expect(result).toBeNull();
     });
 
-    it("extracts RGB from oversized hex string (RGBA)", async () => {
-      const read = vi.fn().mockResolvedValue("#ff0000ff"); // RGBA, extract RGB
+    it("keeps the alpha pair of an 8-digit hex (R2.1)", async () => {
+      // CHANGED BY lor-what-new-75 (spec R2.1). The carried source asserted
+      // `"ff0000"` here, because the value model had no alpha to put the pair
+      // in. R1 gives it one, so dropping the pair now loses a colour the user
+      // copied. The alpha byte is `ff`, and an opaque colour spells itself in
+      // six digits (R1.3) — so this case is the one 8-digit form that is
+      // *not* collapsed, because `findHexInText` reports what the text said
+      // and leaves normalization to the value model.
+      const read = vi.fn().mockResolvedValue("#ff0000ff");
       vi.stubGlobal("navigator", {
         clipboard: { readText: read, writeText: vi.fn() },
       });
 
       const result = await readHexFromClipboard();
-      expect(result).toBe("ff0000"); // Extracts first 6 hex digits
+      expect(result).toBe("ff0000ff");
     });
 
     it("returns null for #-only clipboard", async () => {
@@ -597,8 +614,19 @@ describe("findHexInText", () => {
     expect(findHexInText("abcdef then #123456")).toBe("123456");
   });
 
-  it("rejects a run longer than six digits", () => {
-    expect(findHexInText("ff0000ff")).toBeNull();
+  it("reads a bare run of eight digits as a colour with its alpha (R2.1)", () => {
+    // CHANGED BY lor-what-new-75 (spec R2.1). This asserted `null` while the
+    // value model was six digits, so eight digits were "a run longer than six"
+    // and not a colour. R1 makes eight digits a colour, and the hex field is
+    // where a user types one — refusing it here would clear the field on blur
+    // for a value the picker itself stores. The prose guards below are what
+    // keep that from meaning "any long run of digits is a colour".
+    expect(findHexInText("ff0000ff")).toBe("ff0000ff");
+  });
+
+  it("still refuses a long run inside prose", () => {
+    expect(findHexInText("order 12345678 shipped")).toBeNull();
+    expect(findHexInText("ff0000ff and more words")).toBeNull();
   });
 });
 
@@ -616,11 +644,170 @@ describe("findHexInText — takes only a colour that was written as one", () => 
 
   it.each([
     ["#rrggbb", "#FF0000", "ff0000"],
-    ["#rrggbbaa, as its RGB", "#ff000080", "ff0000"],
+    // CHANGED BY lor-what-new-75 (spec R2.1): was `"ff0000"`.
+    ["#rrggbbaa, with its alpha pair", "#ff000080", "ff000080"],
     ["a quoted run", "'00ff00'", "00ff00"],
     ["a quoted run with spaces", "  \"00ff00\"  ", "00ff00"],
     ["a #-run later in the text", "#ff00001 or #00ff00", "00ff00"],
   ])("recovers %s", (_what, text, hex) => {
     expect(findHexInText(text)).toBe(hex);
+  });
+});
+
+
+/**
+ * lor-what-new-75 — the alpha-carrying value model.
+ *
+ * Spec artifact `27a3397e-2abc-47a8-917e-3d5422da358e`, requirements R1 and
+ * R2. Written before the implementation; each case below is a contract for it.
+ *
+ * The round-trip that can hold is `alphaOf(hex8(rgb, a)) === a` over bytes.
+ * The inverse, `hex8(parse(hex8(v))) === hex8(v)` over *floats*, proves
+ * nothing: `0.5 → "80" → 0.50196…` is not a float round-trip, and a suite that
+ * asserted it would be asserting the quantization it was supposed to catch
+ * (context artifact 4ec74a91, finding on CSS Color 4 §5.2).
+ */
+describe("alpha is a byte, and it round-trips (R1.1, R1.2, R1.3)", () => {
+  const BASE = "34d77f";
+
+  it("every byte 0-255 survives hex8 → alphaOf unchanged", () => {
+    // R1.1. 256 iterations of pure string work; well under the per-test
+    // ceiling, and the whole domain rather than a sample, because a
+    // quantization defect hides in single bytes.
+    const wrong: { byte: number; stored: string; read: number | null }[] = [];
+    for (let byte = 0; byte <= 255; byte += 1) {
+      const stored = hex8(BASE, byte);
+      const read = alphaOf(stored);
+      if (read !== byte) wrong.push({ byte, stored, read });
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  it("the rgb half is untouched by the alpha half", () => {
+    for (let byte = 0; byte <= 255; byte += 17) {
+      expect(rgbHexOf(hex8(BASE, byte))).toBe(BASE);
+    }
+  });
+
+  it("a float alpha of 0.999 comes back as the byte it quantizes to, not as 0.999", () => {
+    // R1.2. The one place a library float crosses into the model is a
+    // tinycolor `rgb.a`. `byteFromUnitAlpha` is that crossing, and it is
+    // named so the quantization is visible rather than implicit.
+    expect(byteFromUnitAlpha(0.999)).toBe(255);
+    expect(byteFromUnitAlpha(0.5)).toBe(128);
+    expect(byteFromUnitAlpha(0)).toBe(0);
+    expect(byteFromUnitAlpha(1)).toBe(255);
+    // And the consequence the model sees: 0.999 stores as fully opaque, which
+    // is six digits (R1.3), not "…fe" and not "…ff".
+    expect(hex8(BASE, byteFromUnitAlpha(0.999))).toBe(BASE);
+  });
+
+  it("an opaque colour stores six digits, not eight", () => {
+    // R1.3. One spelling for opaque, so two equal colours compare equal.
+    expect(hex8(BASE, 255)).toBe(BASE);
+    expect(hex8(BASE, 254)).toBe("34d77ffe");
+    expect(alphaOf(BASE)).toBe(255);
+  });
+
+  it("answers null rather than a default for text that is not a colour", () => {
+    // Not 255, and not 0: an unparseable string has no alpha, and inventing
+    // one is the defensive normalization that hides the caller's bug.
+    expect(alphaOf("nope")).toBeNull();
+    expect(alphaOf("34d77f8")).toBeNull();
+    expect(rgbHexOf("nope")).toBeNull();
+  });
+});
+
+describe("the hex predicates tell six from eight (R2.5)", () => {
+  it("isHex8 is exactly eight digits", () => {
+    expect(isHex8("34d77f80")).toBe(true);
+    expect(isHex8("34d77f")).toBe(false);
+    expect(isHex8("34d77f8")).toBe(false);
+    expect(isHex8("#34d77f80")).toBe(false);
+  });
+
+  it("isHexColor accepts six or eight and nothing between", () => {
+    expect(isHexColor("34d77f")).toBe(true);
+    expect(isHexColor("34d77f80")).toBe(true);
+    expect(isHexColor("34d77f8")).toBe(false);
+    expect(isHexColor("")).toBe(false);
+  });
+
+  it("isHex6 keeps its current meaning — exactly six", () => {
+    // R2's constraint: widening `isHex6` in place would change every caller
+    // that means "exactly six digits" as well as those that mean "a colour".
+    expect(isHex6("34d77f")).toBe(true);
+    expect(isHex6("34d77f80")).toBe(false);
+  });
+});
+
+describe("findHexInText keeps the lookahead that makes #deadbeef00 not a colour (R2.2)", () => {
+  it("#deadbeef00 is still nothing", () => {
+    // THE HIGHEST-RISK EDIT IN THIS TICKET (spec R2 risk analysis). A regex
+    // rewritten "to allow eight digits" that loses `(?![0-9a-fA-F])` turns a
+    // rejected string into an accepted colour, silently, in the path a user
+    // pastes into. Deliberately a test of its own, never folded into the
+    // widening case above it.
+    expect(findHexInText("#deadbeef00")).toBeNull();
+  });
+
+  it("and neither is a #-run of seven, nine or eleven", () => {
+    expect(findHexInText("#ff00001")).toBeNull();
+    expect(findHexInText("#ff0000ff0")).toBeNull();
+    expect(findHexInText("#ff0000ff000")).toBeNull();
+  });
+
+  it("the cases the widening must not move (R2.3)", () => {
+    expect(findHexInText("12, 34, 56")).toBeNull();
+    // CORRECTED BY lor-what-new-75 `test-break`: was `expect(…("decade")).toBeNull()`.
+    // R2.3's rule — the widening moves one case and no other — is right, but
+    // its parenthetical claim that `findHexInText("decade")` answers null
+    // "as it does today" is wrong. Measured against the unmodified module at
+    // 2d01f80 it answers `"decade"`: `normalizeHex` is the first branch and
+    // `decade` is six hex digits. The assertion was also unsatisfiable beside
+    // line 266 of this file, which requires the clipboard text `00ff00` to
+    // recover as `"00ff00"` — the same input to any parser. The prose case on
+    // the next line is the guard that does the real work, and it is intact.
+    // See `colorHexAdversarial.test.ts`, final describe, for the measurement.
+    expect(findHexInText("decade")).toBe("decade");
+    expect(findHexInText("a decade ago")).toBeNull();
+    expect(findHexInText("color: #ff0000")).toBe("ff0000");
+  });
+
+  it("recovers an 8-digit hex from surrounding text and from quotes", () => {
+    expect(findHexInText("color: #ff000080;")).toBe("ff000080");
+    expect(findHexInText('"ff000080"')).toBe("ff000080");
+  });
+});
+
+describe("hexForColorInput strips alpha for <input type=color> (R2.4)", () => {
+  it("an 8-digit value becomes #rrggbb", () => {
+    // The native element accepts `#rrggbb` only; handing it eight digits
+    // makes it fall back to black, which reads as a colour somebody chose.
+    expect(hexForColorInput("34d77f80")).toBe("#34d77f");
+    expect(hexForColorInput("34d77f")).toBe("#34d77f");
+    expect(hexForColorInput("#34D77F80")).toBe("#34d77f");
+  });
+
+  it("a partial or invalid value still falls back to the neutral grey", () => {
+    expect(hexForColorInput("34d77f8")).toBe("#6b6b6b");
+    expect(hexForColorInput("")).toBe("#6b6b6b");
+    expect(hexForColorInput("nope")).toBe("#6b6b6b");
+  });
+});
+
+describe("the head comment no longer claims the model has no alpha (R2)", () => {
+  it("neither file head nor HASHED_HEX says the alpha pair is dropped", () => {
+    // A comment left standing after the behaviour under it changed is how the
+    // next reader re-introduces the drop. Cheap to check, so checked.
+    const source = readFileSync(
+      resolve(__dirname, "..", "src", "controls", "colorHex.ts"),
+      "utf8",
+    );
+    const comments = source.match(/\/\*[\s\S]*?\*\//g)?.join("\n") ?? "";
+    expect(comments).not.toMatch(/the value model has no alpha/i);
+    expect(comments).not.toMatch(/so it is dropped/i);
+    // And it does say what is true now.
+    expect(comments).toMatch(/alpha/i);
   });
 });

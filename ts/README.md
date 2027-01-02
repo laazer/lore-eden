@@ -835,8 +835,23 @@ none of them asserts a class name.
 
 ### Colour
 
-A hex field, a swatch, a gradient direction selector, and a picker that puts
-them together. From blobert's asset editor.
+Two pickers, separated by **what the colour is for**, and the separation is a
+type rather than a paragraph.
+
+- **`ColorPicker` — content colour.** A saturation/value area, hue and alpha
+  rails, a hex field, a swatch, caller swatches and a gradient direction
+  selector. For a shape fill, a stroke, a gradient stop, an annotation: a colour
+  nothing this kit typesets will sit on. From blobert's asset editor; the area's
+  geometry from loremaker's `color_picker`.
+- **`UiColorPicker` — UI colour.** A grid of measured `{name, background,
+  foreground, ratio}` pairs. For a chip, a badge, a status fill — anything that
+  will carry text.
+
+A free area hands back one colour and leaves the component to guess the text on
+it, and the guess is wrong somewhere in the plane by construction. So UI colour
+is chosen from pairs instead, and there is **no tab, mode or conversion** from
+the pair grid into the free area: a `UiColorPair` cannot be built out of a
+background alone.
 
 ```tsx
 import { ColorPicker, type ColorPickerValue } from '@lore-eden/ui/controls';
@@ -859,32 +874,127 @@ gradient itself. Here a tab emits a value of its mode — the one last seen ther
 or one converted from the current colour; when the parent replaces the value
 itself, that memory is dropped. `modes={['single']}` offers one mode and hides
 the tabs. `modes` chooses the tabs, not the value: a value whose `type` is not
-listed still renders in its own mode, with no tab for it.
+listed still renders in its own mode, with no tab for it. The area renders in
+**single** mode: two gradient stops and one plane is a focus model nobody has
+designed, so a stop still takes its hex by hand.
 
-A colour is six lowercase hex digits with no `#`. `HexInput` lets a partial
-value through while the user types and settles it on blur — to the hex the text
-is or plainly holds, or else to empty, which renders as "No colour" — emitting
-only when that changes the value. A paste lands on the value current when the
-clipboard answers, not the one from when Paste was pressed. `ColorSwatch`,
-`DirectionSelector` and `HexInput` are exported for rows of your own.
+A colour is **six or eight** lowercase hex digits with no `#` — eight exactly
+when it is translucent, so an opaque colour has one spelling and two equal
+colours compare equal with `===`. **Alpha's unit is the byte**: the rail is
+`min=0 max=255 step=1`, `hex8(rgb, byte)` writes it and `alphaOf` reads it back
+unchanged for all 256 of them. A percentage is a label, never a stored value —
+`0.5` becomes `80` becomes `0.50196…`, so a float round-trip is not one, and
+`byteFromUnitAlpha` is the single place a library float crosses into the model.
 
-**Hex text helpers** — `normalizeHex` (strict), `findHexInText` (recover one
-from CSS, JSON or a chat line), `sanitizeHex`, `hexForColorInput`,
-`copyHexToClipboard` (writes `#rrggbb`) and `readHexFromClipboard`. The source's
-paste path stripped every non-hex character and kept whatever six were left, so
-a pasted `12, 34, 56` became `#123456`. Recovery — on paste and on blur alike —
-now takes only a `#rrggbb` with no hex digit after it (`#rrggbbaa` gives its
-RGB), or text that is nothing but six hex digits, optionally quoted, so no
-colour is invented: `rgb(12, 34, 56)`, `#deadbeef00` and "a decade ago" give
-none.
+`HexInput` lets a partial value through while the user types and settles it on
+blur — to the hex the text is or plainly holds, or else to empty, which renders
+as "No colour" — emitting only when that changes the value. A paste lands on the
+value current when the clipboard answers, not the one from when Paste was
+pressed. `ColorSwatch`, `DirectionSelector`, `HexInput` and `ColorArea` are
+exported for rows of your own.
+
+**The area's keyboard** is WAI-ARIA APG's slider table, on a labelled
+`role="group"` holding two `role="slider"` thumbs — APG has no 2D-area pattern,
+and its own worked colour picker is shaped this way. Arrows move one step,
+`PageUp`/`PageDown` ten, `Home`/`End` reach the ends, and **`ArrowUp` means
+brighter** even though the plane paints value on an inverted y. A modified arrow
+is left to the browser, so `Meta+ArrowLeft` is still Back. `Escape` cancels a
+drag and otherwise does nothing.
+
+**Hex text helpers** — `normalizeHex` (strict, six digits), `findHexInText`
+(recover one from CSS, JSON or a chat line), `sanitizeHex`, `hexForColorInput`
+(strips alpha, because `<input type="color">` takes `#rrggbb` only),
+`isHex6`/`isHex8`/`isHexColor`, `hex8`/`alphaOf`/`rgbHexOf`/`byteFromUnitAlpha`,
+`copyHexToClipboard` and `readHexFromClipboard`. The source's paste path
+stripped every non-hex character and kept whatever six were left, so a pasted
+`12, 34, 56` became `#123456`. Recovery — on paste and on blur alike — now takes
+only a `#rrggbb` or `#rrggbbaa` with no hex digit after it, or text that is
+nothing but six or eight hex digits, optionally quoted: `rgb(12, 34, 56)`,
+`#deadbeef00` and "a decade ago" give none. A whole text that *is* six or eight
+hex digits is a colour, words included — `decade` and `deadbeef` both are, and
+always were at six, because no parser tells them from `00ff00` without a
+dictionary.
+
+#### The UI pair, and the floor it has to clear
+
+```tsx
+import { UiColorPicker, defaultUiColorPairs, uiColorPair } from '@lore-eden/ui/controls';
+import { UI_PAIR_CONTRAST_FLOOR, contrastRatio } from '@lore-eden/ui/style';
+
+<UiColorPicker onChange={setAccent} />                       // the computed default set
+<UiColorPicker onChange={setAccent} swatches={mine} minRatio={7} />
+```
+
+`uiColorPair(name, background, foreground, minRatio?)` is the **only** way to
+get a `UiColorPair`: a module-private `unique symbol` brands the type, so an
+object literal cannot satisfy it and a `ratio` cannot arrive without having been
+measured. `UI_PAIR_CONTRAST_FLOOR` is **4.5** — WCAG 2.2 SC 1.4.3, AA, normal
+text. Not 7:1: that is SC 1.4.6 (AAA), which this kit does not claim and which
+this palette's light mode could not meet, topping out at 6.65:1. A call site
+wanting AAA passes `minRatio={7}` and accepts a smaller set. The floor can be
+raised and never lowered: `ratio < NaN` is `false`, so a malformed `minRatio` is
+refused rather than quietly turning the floor off.
+
+The constructor **throws**, with the cause named, because one absent value
+cannot tell an alpha refusal from a contrast one:
+
+- `ColorPairValueError` — the member is not a colour. `tinycolor` answers an
+  unparseable colour with a valid-looking black, and `readability('garbage',
+  '#ffffff')` is therefore **21** — so without this refusal the most broken
+  input a caller can supply produces the most reassuring number the type can
+  carry.
+- `ColorPairAlphaError` — the member is translucent. `readability` cannot see
+  alpha either: `rgba(255,255,255,0)` on black also measures **21**, and an
+  invisible foreground would clear any floor. Every spelling is caught, because
+  the check reads the parsed alpha rather than the string — including
+  `rgba(0, 0, 0, 50%)`, which the library itself reads as opaque.
+- `ColorPairContrastError` — below the floor, carrying the ratio it measured.
+
+`contrastRatio(a, b)` lives once, in `style/color.ts`, and delegates to
+`tinycolor.readability`: it is a policy wrapper, not a second implementation of
+the formula. `contrastingColor()` (YIQ, black-or-white) answers a different
+question and is untouched.
+
+`defaultUiColorPairs(theme)` is `uiColorPairsFromTokens(resolveTokens(theme))`
+and **nothing is written down**: the six accent and status fills are paired with
+whichever of `--on-accent`/`--text` measures higher in that theme, and kept only
+when that clears the floor. The same token takes a different foreground per
+theme. A frozen table of "6 dark, 5 light" is how this ticket's own design
+artifact came to carry a `--crit` value that was never in this repository, so
+the set is derived on every call and a token value that moves takes it with it.
+
+`UiColorPicker` builds every swatch input through that constructor — a finished
+pair included, because a runtime cast gets past a compile-time brand and the
+grid puts the ratio on screen as a measurement. Supplied swatches are
+**uncapped**: a dropped swatch is a colour that silently does not exist. A
+refusal is **counted and named** in a row above the grid — `2 of 8 swatches
+dropped: below the 4.5:1 contrast floor.` — never a `console.warn` alone and
+never an empty panel, and the surviving pairs still render. That row has no
+dismiss and no retry on purpose: a sub-floor swatch is a defect in the caller's
+code rather than a transient condition, so dismissing it would read as "all
+clear" over an illegible palette and there is nowhere to send a person.
 
 - **Styling is tokens only**, in `color.css`, over the kit's own `Button`,
   `TextInput` and `Field`. The source's was an object of literal hex, so it
-  stayed dark in a light app.
+  stayed dark in a light app. The gradients that *are* the colour space — the
+  hue ramp, the plane's overlays, the alpha ramp — are set inline, because they
+  are not the kit's palette and no token could hold them.
 - **Empty renders as empty.** A swatch for `""` or a half-typed `fff` is a dashed
-  outline, not black or white — either reads as a chosen colour.
+  outline, not black or white — either reads as a chosen colour. A translucent
+  colour is drawn over a checkerboard, or it reads as an opaque one.
+- **Nothing animates.** The point follows the pointer because it *is* the value,
+  not because it is a transition.
 - **Copy writes only a whole colour.** `onCopy(ok)` tells the host whether it
   reached the clipboard.
+- **The eyedropper is a seam.** `eyedropper?: () => Promise<string | null>`
+  renders its control only when supplied; this package references no
+  `window.EyeDropper`. The adapter a caller writes owes two conversions — unwrap
+  `.sRGBHex`, and turn a rejection into `null`, since the platform API rejects on
+  cancel rather than resolving — and the prop's doc comment shows it.
+- **One error row.** A paste or an eyedropper that produced no colour raises one
+  inline row, never a bare `console.error`, and its recovery destination is the
+  operating system's own colour dialog: a clipboard with no colour in it means
+  the colour lives outside this app.
 - **No image mode.** The source's cropped atlases against its own asset service;
   one here would take its source through a prop.
 

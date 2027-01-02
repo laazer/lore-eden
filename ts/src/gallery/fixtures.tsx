@@ -30,6 +30,8 @@ import {
   Skeleton,
   StatusPill,
   TabView,
+  UiColorPicker,
+  uiColorPair,
 } from '../controls';
 import type { Tone } from '../controls';
 import { ResizablePane } from '../panes';
@@ -355,6 +357,68 @@ const buttonFixture: GalleryFixture = {
   ],
 };
 
+/**
+ * The UI colour pair grid — the half of the colour control that is NOT a free
+ * plane.
+ *
+ * Here because the gallery is this repository's only place to mount a component
+ * the kit publishes, and because the states worth looking at are the two a
+ * reviewer cannot get from a test: a grid of measured pairs, each showing its
+ * foreground as `Aa` on its own background with the ratio in its accessible
+ * name, and the **refusal row** — a caller's swatch that cannot be read is
+ * counted and named rather than silently dropped.
+ *
+ * The content picker (`ColorPicker`) is deliberately absent: it owns a pointer
+ * gesture and a clipboard, neither of which a static fixture page exercises, and
+ * the separation between the two is the point this page makes.
+ */
+const uiColorPickerFixture: GalleryFixture = {
+  id: 'uicolorpicker',
+  title: 'UI colour pairs',
+  states: [
+    {
+      name: 'The default set, computed from the token table',
+      render: () => <UiColorPicker onChange={() => undefined} />,
+    },
+    {
+      name: 'Caller swatches, uncapped',
+      render: () => (
+        <UiColorPicker
+          onChange={() => undefined}
+          swatches={[
+            uiColorPair('Ink on paper', '#000000', '#ffffff'),
+            { name: 'Paper on ink', background: '#ffffff', foreground: '#000000' },
+          ]}
+        />
+      ),
+    },
+    {
+      // The state a console warning would have hidden: two of the three cannot
+      // be read, so the grid renders one and says so above it.
+      name: 'A refused swatch, counted and named',
+      render: () => (
+        <UiColorPicker
+          onChange={() => undefined}
+          swatches={[
+            { name: 'Readable', background: '#000000', foreground: '#ffffff' },
+            { name: 'Too close', background: '#777777', foreground: '#808080' },
+            { name: 'Invisible', background: '#000000', foreground: 'rgba(255, 255, 255, 0)' },
+          ]}
+        />
+      ),
+    },
+    {
+      name: 'Nothing clears the floor',
+      render: () => (
+        <UiColorPicker
+          onChange={() => undefined}
+          swatches={[{ name: 'Too close', background: '#777777', foreground: '#808080' }]}
+        />
+      ),
+    },
+  ],
+};
+
 /** Every fixture, in the order the index lists them. */
 export const GALLERY_FIXTURES: readonly GalleryFixture[] = [
   cardFixture,
@@ -367,4 +431,5 @@ export const GALLERY_FIXTURES: readonly GalleryFixture[] = [
   emptyFixture,
   skeletonFixture,
   buttonFixture,
+  uiColorPickerFixture,
 ];
