@@ -56,6 +56,28 @@
   max-inline-size: none;
 }
 
+/*
+ * The two live regions contribute no box of their own.
+ *
+ * `display: contents` rather than a flex pass-through: the stack's single
+ * `gap: var(--sp-2)` then applies between ADJACENT ITEMS, which is what the
+ * column has to look like, and an empty region costs nothing. A flex region
+ * would be a box — so an empty one would still take a gap from the root, and a
+ * bottom-anchored stack with one severity in it would sit a gap off the corner
+ * it is anchored to. It also keeps `.le-toast-host--phone`'s `align-items:
+ * stretch` and `useHeightRatchet`'s per-item floor reaching the items, with no
+ * rule restated one level down.
+ *
+ * The cost is an engine that drops a `display: contents` element from the
+ * accessibility tree — a real bug in WebKit and Blink, fixed in both, and the
+ * reason the region roles are asserted present in the tests and the reason the
+ * VoiceOver pass on this change is a listening one. Nothing here paints, so
+ * there is no surface to lose with the box.
+ */
+.le-toast-host__region {
+  display: contents;
+}
+
 .le-toast-host__item {
   pointer-events: auto;
   /* Entering on `--t-med` and leaving one step faster: the reader has already
@@ -75,6 +97,43 @@
   to {
     opacity: 1;
     transform: translateY(0);
+  }
+}
+
+/*
+ * A dismissed toast fades out where it stood, and catches nothing on the way.
+ *
+ * Written AFTER the base rule deliberately. `.le-toast-host__item` and
+ * `.le-toast-host__item--leaving` are one class each, so the cascade decides on
+ * source order alone: above the base rule this would lose both `animation` and
+ * `pointer-events` to it, and the ghost would replay the ENTRANCE while still
+ * catching the pointer.
+ *
+ * `pointer-events: none` is re-stated on the item rather than inherited,
+ * because the item takes its own input back from the container above
+ * (`.le-toast-host`), so the ghost has to give it up again here. A second click
+ * must not land on something already going. The keyboard's half of that is
+ * `inert` in the markup: `pointer-events` does not stop Enter.
+ *
+ * Not in the reduced-motion block below, and not suppressed by it either: under
+ * reduce this class is never applied at all, because the host removes the node
+ * on the dismissal itself rather than holding it for the exit. There is nothing
+ * here to suppress.
+ */
+.le-toast-host__item--leaving {
+  pointer-events: none;
+  animation: le-toast-out var(--t-fast) var(--ease-out) both;
+}
+
+@keyframes le-toast-out {
+  from {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  to {
+    opacity: 0;
+    transform: translateY(var(--sp-2));
   }
 }
 

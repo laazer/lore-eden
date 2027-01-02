@@ -199,7 +199,111 @@ describe('motion stays on opacity and transform (R12, D13)', () => {
   it('makes a leaving toast take no input', () => {
     // Dialog's ghost pattern (`Dialog.tsx:33-48`), for the same reason: a
     // second click must not land on something already going.
-    expect(sheet(TOAST_CSS).code).toMatch(/pointer-events\s*:\s*none/);
+    //
+    // Tightened by lor-what-new-133 AC6 (9572d6fdacd4) from "the sheet
+    // contains any `pointer-events: none`" to the leaving selector's own
+    // block. The loose form was already satisfied by the CONTAINER rule at
+    // `.le-toast-host` — the stack passing the pointer through to the page
+    // beneath — so it went green against a sheet with no ghost in it at all,
+    // which is the whole of what it claimed to prove.
+    const leaving = block(sheet(TOAST_CSS).code, '.le-toast-host__item--leaving');
+    expect(leaving, 'the leaving ghost still catches the pointer').toMatch(
+      /pointer-events\s*:\s*none/,
+    );
+  });
+
+  it('runs the leave on --t-fast with --ease-out, one step faster than the entrance', () => {
+    // lor-what-new-133 AC6. `css_motion_check.cjs:228-233` fails a literal
+    // duration, and the sheet's own comment at `toast.css:60-66` already
+    // promised this ratio before there was a leave transition to carry it.
+    const leaving = block(sheet(TOAST_CSS).code, '.le-toast-host__item--leaving');
+    expect(leaving, 'the leaving class runs no le-toast-out animation').toMatch(/le-toast-out/);
+    expect(leaving, 'the exit duration is not var(--t-fast)').toMatch(/var\(\s*--t-fast\s*\)/);
+    expect(leaving, 'the exit easing is not var(--ease-out)').toMatch(/var\(\s*--ease-out\s*\)/);
+    expect(leaving, 'a duration literal stands beside the token').not.toMatch(/\b\d+m?s\b/);
+    // The entrance is the slower of the two, and keeps the token it had.
+    expect(block(sheet(TOAST_CSS).code, '.le-toast-host__item {')).toMatch(
+      /le-toast-in\s+var\(\s*--t-med\s*\)/,
+    );
+  });
+
+  it('declares the le-toast-out keyframe, moving opacity and transform only', () => {
+    const code = sheet(TOAST_CSS).code;
+    const at = code.indexOf('@keyframes le-toast-out');
+    expect(at, 'there is no le-toast-out keyframe in the sheet').toBeGreaterThanOrEqual(0);
+    const body = code.slice(at, code.indexOf('@', at + 1) === -1 ? undefined : code.indexOf('@', at + 1));
+    const properties = [...body.matchAll(/([a-z-]+)\s*:/g)].map((match) => match[1]);
+    expect(properties.length, 'the keyframe declares nothing').toBeGreaterThan(0);
+    expect(
+      properties.filter((name) => name !== 'opacity' && name !== 'transform'),
+      'the leave animates something other than opacity and transform',
+    ).toEqual([]);
+    // A layout property here is a gate failure rather than a style opinion:
+    // it animates off the compositor and drags a relayout through every frame.
+    expect(body).not.toMatch(
+      /\b(?:height|min-height|block-size|min-block-size|inset|top|right|bottom|left|gap|width|margin|padding)\s*:/i,
+    );
+    expect(body, 'the leave does not fade out').toMatch(/opacity\s*:\s*0\b/);
+  });
+
+  it('keeps the reduced-motion block covering the item, entrance and leave alike', () => {
+    // AC7's last clause: the entrance keeps the suppression it already has, and
+    // the suppression is wholesale rather than per-animation — "a reader who
+    // asked for less motion did not mean less of the ones somebody
+    // remembered". The JS path (no exit timer armed) is what actually satisfies
+    // the criterion; this is the belt beside those braces, and it is asserted
+    // here because jsdom loads no stylesheet.
+    const code = sheet(TOAST_CSS).code;
+    const at = code.search(/@media[^{]*prefers-reduced-motion[^{]*\{/i);
+    expect(at, 'the sheet carries no reduced-motion block').toBeGreaterThanOrEqual(0);
+    const body = code.slice(at);
+    expect(body).toMatch(/\.le-toast-host__item/);
+    expect(body, 'the reduced-motion block suppresses no animation').toMatch(
+      /animation\s*:\s*none/,
+    );
+  });
+
+  it('keeps the two regions out of the stack’s layout', () => {
+    // AC8 (2403ee82fcf4). Two wrappers now sit between `.le-toast-host` and
+    // `.le-toast-host__item`, where the items used to be direct flex children
+    // sharing one `gap: var(--sp-2)`. The mechanism is the implementer's call;
+    // what the sheet has to state is that the region contributes no box of its
+    // own — `display: contents`, or a flex column that passes the parent's gap
+    // through. jsdom runs no layout, so this is a text assertion and the
+    // geometry is owed by `lor-what-new-64`'s real-browser check.
+    // The BASE class's own rule, by its exact selector: `block()` matches on
+    // `indexOf`, and `.le-toast-host__region` is a prefix of both modifier
+    // selectors, so asking for it without the brace would read whichever rule
+    // happens to be written first.
+    const region = block(sheet(TOAST_CSS).code, '.le-toast-host__region {');
+    expect(region).toMatch(/display\s*:\s*(?:contents|flex)/);
+    if (/display\s*:\s*flex/.test(region)) {
+      expect(region, 'a flex pass-through region does not re-state the stack’s gap').toMatch(
+        /gap\s*:\s*var\(\s*--sp-2\s*\)/,
+      );
+      expect(region, 'a flex pass-through region is not a column').toMatch(
+        /flex-direction\s*:\s*column/,
+      );
+    }
+    expect(region, 'the region paints a surface of its own').not.toMatch(/background|border|padding/);
+  });
+
+  it('keys the phone stretch rule so it still reaches the items through a region', () => {
+    // `.le-toast-host--phone { align-items: stretch }` reaches the items only
+    // while they are its flex items. Under `display: contents` they still are;
+    // under a flex pass-through they are the REGION's items, and the rule has
+    // to be restated one level down or every toast on a phone shrinks to its
+    // content width.
+    const code = sheet(TOAST_CSS).code;
+    const phone = block(code, '.le-toast-host--phone');
+    expect(phone).toMatch(/align-items\s*:\s*stretch/);
+    const region = block(code, '.le-toast-host__region {');
+    if (/display\s*:\s*flex/.test(region)) {
+      expect(
+        code,
+        'a flex pass-through region swallows the phone stretch rule; restate it on the region',
+      ).toMatch(/\.le-toast-host--phone\s+\.le-toast-host__region[^{]*\{[^}]*align-items\s*:\s*stretch/);
+    }
   });
 
   it('declares no spinner, pulse or stagger keyframes', () => {
@@ -373,6 +477,75 @@ describe('the host says why the cap is an accessibility mechanism (D10)', () => 
       /\b768\b/,
     );
     expect(SCREEN_SIZE_MAX_WIDTH.sm).toBe(768);
+  });
+});
+
+// ── AC7's source half — the exit length and the preference ────────────
+
+describe('the exit is derived, not restated (AC7 b01b722c45f1, D9)', () => {
+  /** What `--t-fast` is worth in milliseconds, by the Dialog derivation. */
+  const T_FAST_MS = Math.round(
+    tokenSpecs.tFast.value.trim().endsWith('ms')
+      ? Number.parseFloat(tokenSpecs.tFast.value)
+      : Number.parseFloat(tokenSpecs.tFast.value) * 1000,
+  );
+
+  it('keeps --t-fast worth 120ms, which is what the exit is asked to be', () => {
+    expect(tokenSpecs.tFast.value.trim()).toBe('.12s');
+    expect(T_FAST_MS).toBe(120);
+  });
+
+  it('reads the exit length off tokenSpecs rather than writing the number twice', () => {
+    // Vitest stubs `.css` imports and a browser resolves custom properties only
+    // once a stylesheet is attached, so nothing at runtime can ask the sheet
+    // how long its own exit is. Deriving it from the token is what keeps the
+    // timer and the animation the same length (`Dialog.tsx:61-72`).
+    const code = sourceModule('ts/src/controls/ToastHost.tsx').code;
+    expect(code, 'the host does not read tokenSpecs.tFast').toMatch(/tokenSpecs\.tFast/);
+    expect(code, 'the exit length is hard-coded beside the token').not.toMatch(/\b120\b/);
+  });
+
+  it('asks matchMedia fresh and guards for its absence', () => {
+    // jsdom ships no `window.matchMedia` at all, so an unguarded call throws on
+    // every dismissal in this environment; and a reader who changes the setting
+    // mid-session means it from then on, so the answer cannot be cached at
+    // import. Both are `Dialog.tsx:76-88`'s shape, and `typeof` rather than
+    // optional chaining because the property's absence is an environment fact
+    // and not an untrusted input.
+    const code = sourceModule('ts/src/controls/ToastHost.tsx').code;
+    expect(code).toMatch(/matchMedia/);
+    expect(code, 'the host does not guard for a missing matchMedia').toMatch(
+      /typeof\s+window\.matchMedia/,
+    );
+    expect(code, 'the reduced-motion query is not asked by name').toMatch(
+      /\(prefers-reduced-motion:\s*reduce\)/,
+    );
+  });
+
+  it('resolves no dwell of its own any more (AC4 d91575ec58ff)', () => {
+    // The host used to call `durationFor` per render. After D6 the queue owns
+    // the one resolution and the host reads `entry.durationMs`; an import left
+    // behind is the second reader AC4 exists to remove.
+    const code = sourceModule('ts/src/controls/ToastHost.tsx').code;
+    expect(code, 'the host still resolves the dwell itself').not.toMatch(/durationFor/);
+    expect(code).toMatch(/durationMs/);
+  });
+
+  it('resolves the dwell in the queue, exactly where AC4 names', () => {
+    const code = sourceModule('ts/src/controls/toastStore.ts').code;
+    expect(code, 'the queue does not resolve the dwell').toMatch(/durationFor/);
+    expect(code, 'ToastEntry gained no durationMs field').toMatch(/durationMs/);
+  });
+
+  it('keeps TONE_DURATION_MS as the one table, with warn unset (AC3 c5f2b73ab9f9)', () => {
+    // The table is not exported, so the values themselves are asserted through
+    // `durationFor` in `toastClassify.test.ts`. What is asserted here is that
+    // there is still exactly ONE table and the host did not grow a second.
+    const classify = sourceModule('ts/src/controls/classifyFailure.ts').code;
+    expect(classify).toMatch(/TONE_DURATION_MS/);
+    expect(classify, 'warn kept a duration literal').not.toMatch(/warn\s*:\s*7000/);
+    const host = sourceModule('ts/src/controls/ToastHost.tsx').code;
+    expect(host, 'the host carries a tone table of its own').not.toMatch(/TONE_DURATION_MS/);
   });
 });
 

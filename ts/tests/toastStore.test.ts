@@ -20,11 +20,14 @@
  *
  * `clearToasts()` in `beforeEach`, not `afterEach`: a file that fails midway
  * must not leave the next file's first push looking at four stale entries.
- * The monotonic `seq` is deliberately **not** reset — no assertion here reads
- * an id's value, only that it did not change, which is the property AC2 names.
+ * The monotonic `seq` is deliberately **not** reset. Every case but one reads
+ * only that an id did not change, which is the property AC2 names; the one that
+ * needs an id's literal value (lor-what-new-133 AC5's determinism case) loads a
+ * second store through `vi.resetModules()` rather than resetting this one, so
+ * no other case can be made to depend on the counter's absolute position.
  */
 
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { ClassifiedFailure } from '../src/controls/classifyFailure';
 import {
@@ -283,5 +286,122 @@ describe('ids and revisions come from one monotonic seq (R2, AC2 9b33ca312877)',
     pushToast(failure({ title: 'First' }));
     expect(() => dismissToast('no-such-toast')).not.toThrow();
     expect(getSnapshot()).toHaveLength(1);
+  });
+});
+
+// ── AC5 (6170cf69bfe8) — the ids, proved rather than rebuilt ───────────
+
+/**
+ * lor-what-new-133's fifth criterion asks for no code: `let seq = 0`,
+ * `toast-${seq}` and removal by id are already here. Its delta is the proof.
+ *
+ * ## Why none of this greps the source
+ *
+ * The obvious assertion — "`toastStore.ts` contains no `Math.random`" — goes
+ * **red on the prose that proves the point**: the module's own header at
+ * `toastStore.ts:27-34` contains the words `Math.random` and `Date.now` in the
+ * paragraph explaining why neither is used. A source sweep would therefore fail
+ * against a correct implementation and pass against one whose header had merely
+ * been deleted, which is the wrong way round. Every case below is behavioural.
+ */
+describe('queue ids are monotonic and deterministic (AC5 6170cf69bfe8, D8)', () => {
+  /** The numeric half of an id, or NaN where the shape is wrong. */
+  const numberOf = (id: string): number => Number.parseInt(id.replace(/^toast-/, ''), 10);
+
+  it('mints every id in the toast-<digits> shape', () => {
+    for (let index = 0; index < 3; index += 1) pushToast(failure({ title: `Failure ${index}` }));
+    const ids = getSnapshot().map((entry) => entry.id);
+    expect(ids).toHaveLength(3);
+    for (const id of ids) expect(id, `${id} is not toast-<digits>`).toMatch(/^toast-\d+$/);
+  });
+
+  it('increases the id strictly across pushes, in queue order', () => {
+    for (let index = 0; index < MAX_TOASTS; index += 1) {
+      pushToast(failure({ title: `Failure ${index}` }));
+    }
+    const numbers = getSnapshot().map((entry) => numberOf(entry.id));
+    expect(numbers.every(Number.isInteger), 'an id carried no parseable number').toBe(true);
+    for (let index = 1; index < numbers.length; index += 1) {
+      expect(numbers[index], `id ${index} did not increase`).toBeGreaterThan(numbers[index - 1]);
+    }
+  });
+
+  it('keeps counting up after a dismissal rather than resetting or reusing', () => {
+    // The two failures a counter can have once something has left: restarting
+    // at zero, and filling the hole the dismissal left. Either collides a new
+    // toast with a reader's cursor on an id that meant something else.
+    for (let index = 0; index < 3; index += 1) pushToast(failure({ title: `Failure ${index}` }));
+    const spent = getSnapshot().map((entry) => numberOf(entry.id));
+    for (const entry of [...getSnapshot()]) dismissToast(entry.id);
+    expect(getSnapshot()).toHaveLength(0);
+
+    pushToast(failure({ title: 'After the clearout' }));
+    const next = numberOf(getSnapshot()[0].id);
+    expect(next, 'the counter reset or reused a number a dismissed toast held').toBeGreaterThan(
+      Math.max(...spent),
+    );
+  });
+
+  it('removes the named entry and no other', () => {
+    for (const title of ['First', 'Second', 'Third']) pushToast(failure({ title }));
+    const [, second] = getSnapshot();
+    dismissToast(second.id);
+    expect(getSnapshot().map((entry) => entry.title)).toEqual(['First', 'Third']);
+    expect(getSnapshot().map((entry) => entry.id), 'a survivor was re-minted').not.toContain(
+      second.id,
+    );
+  });
+
+  it('yields the same ids twice for the same sequence of pushes', async () => {
+    // Determinism, which is what AC5 is actually about: no clock and no
+    // randomness anywhere in the minting. `seq` is module state that never
+    // resets, so "the same ids" can only be asked of a module loaded afresh —
+    // `vi.resetModules()` plus a dynamic import gives a second store starting
+    // from the same zero. A `Date.now()`-derived or random id disagrees
+    // between the two runs; a counter cannot.
+    const sequence = ['First', 'Second', 'Third'];
+
+    async function idsFromAFreshStore(): Promise<string[]> {
+      vi.resetModules();
+      const store = await import('../src/controls/toastStore');
+      store.clearToasts();
+      for (const title of sequence) store.pushToast(failure({ title }));
+      return store.getSnapshot().map((entry) => entry.id);
+    }
+
+    // Sequentially, never `Promise.all`: two resets racing one another would
+    // hand both runs the SAME fresh module, and the second run would then read
+    // a counter the first had already spent.
+    const first = await idsFromAFreshStore();
+    const second = await idsFromAFreshStore();
+    expect(first).toEqual(['toast-1', 'toast-2', 'toast-3']);
+    expect(second, 'two identical runs minted different ids').toEqual(first);
+  });
+
+  it('control: two DIFFERENT sequences do not mint the same ids in the same slots', () => {
+    // Over an implementation that returned a constant id, the case above would
+    // be green. Here the second push is deduped away, so the third toast takes
+    // the second slot and the ids differ from the run above at that index.
+    pushToast(failure({ title: 'First' }));
+    pushToast(failure({ title: 'First' }));
+    pushToast(failure({ title: 'Third' }));
+    const ids = getSnapshot().map((entry) => entry.id);
+    expect(ids, 'a repeat minted a new id').toHaveLength(2);
+    expect(numberOf(ids[1]) - numberOf(ids[0]), 'the deduped repeat spent a number').toBe(1);
+  });
+
+  it('does not typecheck a duration passed in at the call site (AC3 c5f2b73ab9f9)', () => {
+    // AC3's other half, which no runtime assertion can make: dwell is a
+    // function of tone resolved in the queue, so `pushToast` accepts no
+    // duration field. A call site with an override would be the raw optional
+    // prop AC4 exists to remove, handed back through the door.
+    // @ts-expect-error dwell comes from the tone, not from the caller
+    pushToast({ tone: 'ok', title: 'Saved', duration: 1000 });
+    // @ts-expect-error nor under the name the entry carries it as
+    pushToast({ tone: 'ok', title: 'Saved again', durationMs: 1000 });
+    // Both are rejected by the compiler and harmless at runtime; the assertion
+    // is that they ran, so a reader does not read two `@ts-expect-error`s as
+    // dead code.
+    expect(getSnapshot().length).toBeGreaterThanOrEqual(0);
   });
 });

@@ -285,9 +285,10 @@ describe('a reworded message cannot change which recovery is offered (R4b, AC4 6
 describe('auto-dismiss is gated on the remedy, not on the tone (R5c, D2)', () => {
   it('returns no duration for a neutral toast that carries an action', () => {
     // The tone-independent half of D2, and the assertion D2 names as its own
-    // falsifier: a `warn` toast with a Retry button withdrawn at 7000ms
-    // removes the only control for that remedy on a timer, which WCAG SC 2.2.1
-    // fails at Level A.
+    // falsifier: a toast with an Undo button withdrawn on a timer removes the
+    // only control for that remedy, which WCAG SC 2.2.1 fails at Level A. The
+    // gate is the remedy and not the tone, which is why a `neutral` toast —
+    // the calmest tone that still has a timer — is the case that shows it.
     expect(durationFor({ tone: 'neutral', actions: [{ label: 'Undo', run: () => undefined }] })).toBe(
       undefined,
     );
@@ -298,13 +299,45 @@ describe('auto-dismiss is gated on the remedy, not on the tone (R5c, D2)', () =>
   });
 
   it('returns the tone table for a toast with no remedy to withdraw', () => {
-    expect(durationFor({ tone: 'warn', actions: [] })).toBe(7000);
+    // lor-what-new-133 AC3 (c5f2b73ab9f9): `warn` moves from 7000 to
+    // undefined. An error or a warning does not auto-dismiss; a success or an
+    // information notice does. 7000ms was the same failure as 3000ms with a
+    // longer fuse — the operator does not control when they look, and the
+    // prior art this criterion answers (alexandrie's 30 error notifications
+    // vanishing with no history surface) is that failure at speed. Still an
+    // assertion about the table, not a deletion: the two timed tones keep
+    // their own numbers, which is what makes the two sticky ones a decision.
+    expect(durationFor({ tone: 'crit', actions: [] })).toBe(undefined);
+    expect(durationFor({ tone: 'warn', actions: [] })).toBe(undefined);
     expect(durationFor({ tone: 'neutral', actions: [] })).toBe(5000);
     expect(durationFor({ tone: 'ok', actions: [] })).toBe(4000);
   });
 
+  it('keeps the two calm tones timed, so sticky is a choice and not a default', () => {
+    // The control for the case above. Over a table where every tone resolved
+    // to undefined, "warn is undefined" would be green having proved nothing
+    // about severity — and every `ok` notice would be permanent.
+    const resolved = (['crit', 'warn', 'neutral', 'ok'] as const).map((tone) =>
+      durationFor({ tone, actions: [] }),
+    );
+    expect(resolved.filter((ms) => ms === undefined)).toHaveLength(2);
+    expect(resolved.filter((ms) => typeof ms === 'number')).toHaveLength(2);
+  });
+
   it('treats a missing actions array as no remedy, not as a remedy', () => {
     expect(durationFor({ tone: 'ok' })).toBe(4000);
+  });
+
+  it('keeps the retry hint sticky at a tone that is otherwise timed', () => {
+    // The other remedy gate, which AC3 requires unchanged. A toast reading
+    // "Try again in 2 minutes." that withdraws itself first takes the
+    // instruction away long before the moment it names.
+    expect(durationFor({ tone: 'neutral', actions: [], retryAfter: { seconds: 120 } })).toBe(
+      undefined,
+    );
+    expect(durationFor({ tone: 'ok', actions: [], retryAfter: { at: 'Wed, 21 Oct 2026 07:28:00 GMT' } })).toBe(
+      undefined,
+    );
   });
 });
 
