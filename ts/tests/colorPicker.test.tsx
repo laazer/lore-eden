@@ -1,17 +1,23 @@
-import { readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { readFileSync, readdirSync, statSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 
 import React, { useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import tinycolor from 'tinycolor2';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  ColorArea,
   ColorPicker,
   ColorSwatch,
   DirectionSelector,
   HexInput,
+  UiColorPicker,
+  defaultUiColorPairs,
+  uiColorPair,
   type ColorPickerValue,
 } from '../src/controls';
+import { UI_PAIR_CONTRAST_FLOOR, contrastRatio } from '../src/style/color';
 import { tokenSpecs } from '../src/tokens/specs';
 
 /**
@@ -579,5 +585,535 @@ describe('review findings on the extraction', () => {
     render(<ColorPicker value={gradient()} onChange={vi.fn()} />);
     const titles = Array.from(document.querySelectorAll('input[type="color"]')).map((i) => i.getAttribute('title'));
     expect(titles).toEqual(['From Color picker', 'To Color picker']);
+  });
+});
+
+
+/* ────────────────────────────────────────────────────────────────────────
+ * lor-what-new-75 — the area, alpha, swatches, the eyedropper seam and the
+ * five states.
+ *
+ * Written at the `test-design` stage, before the implementation; everything
+ * below this line is red until `color.tsx` grows the area and the props. Spec
+ * artifact `27a3397e-2abc-47a8-917e-3d5422da358e`. `colorArea.test.tsx` owns
+ * R3 and R5 in detail and `colorPair.test.tsx` owns R6-R9; this file covers
+ * what only the assembled picker can answer.
+ *
+ * DECIDED HERE, AND REPORTED AS A SPEC GAP: the area renders in **single**
+ * mode only. The spec says "ColorPicker gains the area" without saying what a
+ * gradient's two stops do with one plane, and no acceptance criterion reaches
+ * gradient mode. A stop still takes an eight-digit hex by hand. If a person
+ * wants the area per stop, that is a follow-up, not a silent reinterpretation
+ * of this one.
+ * ──────────────────────────────────────────────────────────────────────── */
+
+const pickerSource = (): string =>
+  readFileSync(resolve(__dirname, '..', 'src', 'controls', 'color.tsx'), 'utf8');
+
+/**
+ * Every `.ts`/`.tsx` under `src` with its text, read ONCE at module scope.
+ * The tree-wide checks below filter on this text and parse nothing; reading
+ * the tree per test, or running a parser over it, is how a suite stops
+ * finishing inside its per-test ceiling.
+ */
+const SRC_TEXT: [string, string][] = (() => {
+  const out: [string, string][] = [];
+  const walk = (dir: string): void => {
+    for (const entry of readdirSync(dir)) {
+      const full = join(dir, entry);
+      if (statSync(full).isDirectory()) walk(full);
+      else if (/\.tsx?$/.test(entry)) out.push([full, readFileSync(full, 'utf8')]);
+    }
+  };
+  walk(resolve(__dirname, '..', 'src'));
+  return out;
+})();
+
+/** The focusable controls of the rendered picker, in document order. */
+function focusOrder(): string[] {
+  const selector = 'input, button, [tabindex="0"]';
+  return Array.from(document.querySelectorAll<HTMLElement>(selector)).map(
+    (element) =>
+      element.getAttribute('aria-label') ??
+      element.getAttribute('placeholder') ??
+      element.getAttribute('title') ??
+      element.textContent ??
+      '',
+  );
+}
+
+describe('R1 — the value model carries alpha as a byte', () => {
+  it('an eight-digit colour round-trips through the field', () => {
+    const onChange = vi.fn();
+    render(<ColorPicker value={single('34d77f80')} onChange={onChange} modes={['single']} />);
+    expect(screen.getByPlaceholderText('RRGGBB')).toHaveValue('34d77f80');
+  });
+
+  it('emits eight digits when the alpha slider moves, and six when it returns to opaque', () => {
+    function Host(): React.ReactElement {
+      const [value, setValue] = useState<ColorPickerValue>(single('34d77f'));
+      return (
+        <>
+          <ColorPicker value={value} onChange={setValue} modes={['single']} />
+          <output>{value.type === 'single' ? value.color : ''}</output>
+        </>
+      );
+    }
+    render(<Host />);
+    const alpha = screen.getByRole('slider', { name: /alpha/i });
+    // CORRECTED BY lor-what-new-75 `implement`: the two expectations were the
+    // literals `'34d77ffe'` and `'34d77f'`, i.e. the RGB half preserved byte
+    // for byte. The area holds HSV as INTEGER working state — which is what
+    // `aria-valuenow` reports and what `colorArea.test.tsx` pins in eight
+    // places, including "dragging value to black and back returns the original
+    // colour" — and `34d77f` is hue 147.607, saturation 75.81%, brightness
+    // 84.31%, so the integer point `(148, 76, 84)` reconstructs as `33d67f`.
+    // The two files cannot both be satisfied: one demands re-derivation from
+    // the rounded point, the other demands preservation. R1 and R5.2 settle it
+    // for re-derivation ("HSV is held as working state, seeded from the
+    // value"), so the expectation is recomputed here the way the area suite
+    // recomputes it. What this test is actually for — eight digits when
+    // translucent, six when opaque — is unchanged and is what the shape of
+    // these two strings pins.
+    const seeded = tinycolor('34d77f').toHsv();
+    const reseated = tinycolor({
+      h: Math.round(seeded.h),
+      s: Math.round(seeded.s * 100) / 100,
+      v: Math.round(seeded.v * 100) / 100,
+    }).toHex();
+    fireEvent.keyDown(alpha, { key: 'ArrowLeft' });
+    expect(screen.getByText(`${reseated}fe`)).toBeInTheDocument();
+    fireEvent.keyDown(alpha, { key: 'ArrowRight' });
+    // R1.3: opaque has one spelling, and it is six digits.
+    expect(screen.getByText(reseated)).toBeInTheDocument();
+  });
+
+  it('ColorSwatch renders a translucent colour over the checkerboard, not as an opaque one (R1.4)', () => {
+    render(<ColorSwatch color="34d77f80" />);
+    const chip = screen.getByRole('img', { name: '#34d77f80' });
+    expect(chip.className).toContain('le-color-swatch--alpha');
+    expect(chip.className).not.toContain('le-color-swatch--empty');
+  });
+
+  it('ColorSwatch leaves an opaque colour alone', () => {
+    render(<ColorSwatch color="34d77f" />);
+    const chip = screen.getByRole('img', { name: '#34d77f' });
+    expect(chip.className).not.toContain('le-color-swatch--alpha');
+  });
+
+  it('a seven-digit value is still no colour at all', () => {
+    render(<ColorSwatch color="34d77f8" />);
+    expect(screen.getByRole('img', { name: 'No colour' }).className).toContain('le-color-swatch--empty');
+  });
+});
+
+describe('R3.6 — the tab order of the assembled picker', () => {
+  it('runs saturation, brightness, hue, alpha, hex, Copy, Paste', () => {
+    // jsdom implements no tab order, so this is the DOCUMENT ORDER of the
+    // focusable controls plus each being focusable — which is what the
+    // browser traverses. The traversal itself is not measured here.
+    render(<ColorPicker value={single('34d77f')} onChange={vi.fn()} modes={['single']} />);
+    const order = focusOrder();
+    const wanted = ['Saturation', 'Brightness', 'Hue', 'Alpha', 'RRGGBB', 'Copy', 'Paste'];
+    const positions = wanted.map((name) =>
+      order.findIndex((label) => label.toLowerCase().includes(name.toLowerCase())),
+    );
+    expect(positions.filter((index) => index === -1)).toEqual([]);
+    expect(positions).toEqual([...positions].sort((a, b) => a - b));
+  });
+});
+
+describe('R4 — the picker is scoped to content colour', () => {
+  it('says so in its own doc comment, and names UiColorPicker as the UI surface (R4.1)', () => {
+    const comments = pickerSource().match(/\/\*\*[\s\S]*?\*\//g)?.join('\n') ?? '';
+    expect(comments).toMatch(/content colour|content color/i);
+    expect(comments).toMatch(/UiColorPicker/);
+  });
+
+  it('and so does README §Colour', () => {
+    const readme = readFileSync(resolve(__dirname, '..', 'README.md'), 'utf8');
+    const section = readme.slice(readme.indexOf('\n### Colour\n'));
+    const body = section.slice(0, section.indexOf('\n### ', 1));
+    expect(body).toMatch(/content colour|content color/i);
+    expect(body).toMatch(/UiColorPicker/);
+    expect(body).toMatch(/UI_PAIR_CONTRAST_FLOOR|4\.5/);
+    expect(body).toMatch(/six or eight|eight hex digits|hex8/i);
+  });
+
+  it('no shipped surface puts the free area under text — VACUOUSLY TRUE, and said so (R4.3)', () => {
+    // READ THIS BEFORE BELIEVING IT. There are no `ColorPicker` call sites in
+    // `ts/src` at all, so the clause "no shipped surface uses the free area
+    // for a colour that will have text on it" is true by having nothing to
+    // check. The assertion below is the *vacuity*, not the behaviour: it
+    // fails the day somebody adds a call site, which is the day a real check
+    // becomes possible and this test must be rewritten rather than deleted.
+    const callers = SRC_TEXT.filter(
+      ([file, text]) =>
+        !/controls\/(color|colorArea|colorPair)\.tsx?$/.test(file) &&
+        /<ColorPicker[\s/>]/.test(text),
+    ).map(([file]) => file);
+    expect(callers).toEqual([]);
+  });
+
+  it('importing colorPair does not pull in colorArea (R4.2)', () => {
+    const pair = readFileSync(resolve(__dirname, '..', 'src', 'controls', 'colorPair.tsx'), 'utf8');
+    expect(pair).not.toMatch(/colorArea/);
+  });
+});
+
+describe('R8.1 — caller-supplied swatches on the content picker', () => {
+  const swatches = [
+    { name: 'Brand green', color: '34d77f' },
+    { name: 'Brand ink', color: '0a0712' },
+    { name: 'Half green', color: '34d77f80' },
+  ];
+
+  it('renders one button per swatch, named by its name', () => {
+    render(<ColorPicker value={single('ff0000')} onChange={vi.fn()} modes={['single']} swatches={swatches} />);
+    for (const swatch of swatches) {
+      expect(screen.getByRole('button', { name: new RegExp(swatch.name) })).toBeInTheDocument();
+    }
+  });
+
+  it('clicking one emits that colour, alpha and all', () => {
+    const onChange = vi.fn();
+    render(<ColorPicker value={single('ff0000')} onChange={onChange} modes={['single']} swatches={swatches} />);
+    fireEvent.click(screen.getByRole('button', { name: /Half green/ }));
+    expect(onChange).toHaveBeenCalledWith({ type: 'single', color: '34d77f80' });
+  });
+
+  it('renders no swatch row when none is supplied', () => {
+    render(<ColorPicker value={single('ff0000')} onChange={vi.fn()} modes={['single']} />);
+    expect(document.querySelector('.le-color-swatches')).toBeNull();
+  });
+});
+
+describe('R10 — the eyedropper is a seam and nothing more', () => {
+  const eyedropperControl = (): HTMLElement => screen.getByRole('button', { name: /eyedrop|picking/i });
+
+  it('renders no control when the prop is absent (R10.1)', () => {
+    render(<ColorPicker value={single('ff0000')} onChange={vi.fn()} modes={['single']} />);
+    expect(screen.queryByRole('button', { name: /eyedrop|picking/i })).toBeNull();
+  });
+
+  it('lands a resolved hex on the LATEST value, not the one captured at press (R10.2)', async () => {
+    let settle: (hex: string | null) => void = () => {};
+    const eyedropper = vi.fn(
+      () => new Promise<string | null>((resolvePromise) => { settle = resolvePromise; }),
+    );
+    const onChange = vi.fn();
+    function Host(): React.ReactElement {
+      const [value, setValue] = useState<ColorPickerValue>(single('ff0000'));
+      return (
+        <ColorPicker
+          value={value}
+          onChange={(next) => { onChange(next); setValue(next); }}
+          modes={['single']}
+          eyedropper={eyedropper}
+        />
+      );
+    }
+    render(<Host />);
+    fireEvent.click(eyedropperControl());
+    expect(eyedropper).toHaveBeenCalledTimes(1);
+
+    // The user moves the hue while the promise is in flight.
+    fireEvent.keyDown(screen.getByRole('slider', { name: /hue/i }), { key: 'ArrowRight' });
+    await act(async () => { settle('#34d77f'); });
+
+    expect(onChange).toHaveBeenLastCalledWith({ type: 'single', color: '34d77f' });
+  });
+
+  it('disables only itself while pending, and cannot be pressed twice (R10.3)', async () => {
+    let settle: (hex: string | null) => void = () => {};
+    const eyedropper = vi.fn(
+      () => new Promise<string | null>((resolvePromise) => { settle = resolvePromise; }),
+    );
+    render(
+      <ColorPicker value={single('ff0000')} onChange={vi.fn()} modes={['single']} eyedropper={eyedropper} />,
+    );
+    fireEvent.click(eyedropperControl());
+
+    expect(eyedropperControl()).toBeDisabled();
+    expect(eyedropperControl()).toHaveAccessibleName('Picking…');
+    expect(screen.getByRole('button', { name: 'Paste' })).toBeEnabled();
+    expect(screen.getByPlaceholderText('RRGGBB')).toBeEnabled();
+
+    fireEvent.click(eyedropperControl());
+    expect(eyedropper).toHaveBeenCalledTimes(1);
+    await act(async () => { settle('#34d77f'); });
+    expect(eyedropperControl()).toBeEnabled();
+  });
+
+  it.each([
+    ['a rejection', () => Promise.reject(new Error('cancelled'))],
+    ['a null resolution', () => Promise.resolve(null)],
+  ])('turns %s into the error row, leaving the colour untouched (R10.4)', async (_what, eyedropper) => {
+    // `EyeDropper.open()` REJECTS on cancel and on NotAllowedError — it does
+    // not resolve to null — so both arms have to be handled, and the adapter
+    // the doc comment shows is what turns one into the other.
+    const onChange = vi.fn();
+    render(
+      <ColorPicker
+        value={single('ff0000')}
+        onChange={onChange}
+        modes={['single']}
+        eyedropper={eyedropper as () => Promise<string | null>}
+      />,
+    );
+    await act(async () => {
+      fireEvent.click(eyedropperControl());
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "That wasn't a colour — type one, or pick it from your system.",
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByPlaceholderText('RRGGBB')).toHaveValue('ff0000');
+  });
+
+  it('references no window.EyeDropper outside the prop’s adapter example (R10.5)', () => {
+    const hits = SRC_TEXT.filter(([, text]) => /EyeDropper/.test(text));
+    expect(hits.map(([file]) => file)).toEqual([
+      resolve(__dirname, '..', 'src', 'controls', 'color.tsx'),
+    ]);
+    // And in that one file, only inside a comment.
+    const stripped = pickerSource().replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '');
+    expect(stripped).not.toMatch(/EyeDropper/);
+  });
+});
+
+describe('R11 — the five states', () => {
+  it('LOADING: there is none, and nothing says there is', () => {
+    // The decision is the absence. The picker paints synchronously and
+    // fetches nothing, so a skeleton or a spinner here would be a lie about
+    // what the control is waiting for.
+    render(<ColorPicker value={single('34d77f')} onChange={vi.fn()} modes={['single']} />);
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(document.body.textContent ?? '').not.toMatch(/loading/i);
+    expect(document.querySelector('.le-skeleton, .le-spinner')).toBeNull();
+  });
+
+  it('EMPTY: No colour, the RRGGBB placeholder, no area point, everything operable (R11.4)', () => {
+    render(<ColorPicker value={single('')} onChange={vi.fn()} modes={['single']} />);
+    expect(screen.getByRole('img', { name: 'No colour' })).toBeInTheDocument();
+    expect(screen.getByPlaceholderText('RRGGBB')).toHaveValue('');
+    expect(document.querySelector('.le-color-area-point')).toBeNull();
+    for (const slider of screen.getAllByRole('slider')) {
+      expect(slider).not.toHaveAttribute('aria-disabled', 'true');
+    }
+    expect(screen.getByRole('button', { name: 'Paste' })).toBeEnabled();
+  });
+
+  it('ERROR: a paste of something that is not a colour says so and changes nothing (R11.1)', async () => {
+    stubClipboard('not a colour at all');
+    const onChange = vi.fn();
+    render(<ColorPicker value={single('ff0000')} onChange={onChange} modes={['single']} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      "That wasn't a colour — type one, or pick it from your system.",
+    );
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Paste' })).toBeEnabled();
+    expect(screen.getByPlaceholderText('RRGGBB')).toHaveValue('ff0000');
+  });
+
+  it('ERROR: its recovery destination is the system colour dialog, and it is dismissible (R11.2)', async () => {
+    // A clipboard or an eyedropper that produced no colour means the colour
+    // lives OUTSIDE this app, so the recovery is the operating system's own
+    // dialog — not a focus move back to the field the person was already in,
+    // which is what v1 of the design answered and the rework corrected.
+    stubClipboard('nope');
+    render(<ColorPicker value={single('ff0000')} onChange={vi.fn()} modes={['single']} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+    });
+    const row = screen.getByRole('alert');
+    const native = document.querySelector('input.le-color-native') as HTMLInputElement;
+    expect(native).not.toBeNull();
+    const opened = vi.spyOn(native, 'click');
+    fireEvent.click(within(row).getByRole('button', { name: 'Pick from system' }));
+    expect(opened).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(within(row).getByRole('button', { name: /dismiss|close/i }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('ERROR: it is a rendered row, never a console report alone (R11.3)', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    stubClipboard('nope');
+    render(<ColorPicker value={single('ff0000')} onChange={vi.fn()} modes={['single']} />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+    });
+    expect(screen.getByRole('alert')).toBeInTheDocument();
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('SLOW: a pending Paste labels and disables only itself', async () => {
+    let settle: (text: string) => void = () => {};
+    vi.stubGlobal('navigator', {
+      clipboard: {
+        writeText: vi.fn(),
+        readText: vi.fn(() => new Promise<string>((r) => { settle = r; })),
+      },
+    });
+    render(<ColorPicker value={single('ff0000')} onChange={vi.fn()} modes={['single']} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
+
+    expect(screen.getByRole('button', { name: 'Pasting…' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /copy/i })).toBeEnabled();
+    await act(async () => { settle('#34d77f'); });
+    expect(screen.getByRole('button', { name: 'Paste' })).toBeEnabled();
+  });
+
+  it('KEYBOARD: inline, with no focus trap and nothing instructional', () => {
+    render(<ColorPicker value={single('34d77f')} onChange={vi.fn()} modes={['single']} />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.textContent ?? '').not.toMatch(/press .* to|use the arrow keys/i);
+  });
+
+  it('MOTION: color.css declares no transition, animation or keyframes (R11.5)', () => {
+    // D16: nothing in this change animates. The point following the pointer
+    // is the value, not an animation; the checkerboard is static.
+    const sheet = readFileSync(resolve(__dirname, '..', 'src', 'controls', 'color.css'), 'utf8')
+      .replace(/\/\*[\s\S]*?\*\//g, '');
+    expect(sheet).not.toMatch(/\btransition\b|\banimation\b|@keyframes/);
+  });
+
+  it('MOTION: and neither does any of the three components inline', () => {
+    for (const [, text] of SRC_TEXT.filter(([file]) => /controls\/color(Area|Pair)?\.tsx$/.test(file))) {
+      expect(text).not.toMatch(/\btransition:\s|\banimation:\s|@keyframes/);
+    }
+  });
+});
+
+describe('R12 — the exports', () => {
+  it('the controls barrel carries every new symbol', async () => {
+    const controls = await import('../src/controls');
+    for (const name of ['ColorArea', 'UiColorPicker', 'uiColorPair', 'defaultUiColorPairs',
+      'ColorPairAlphaError', 'ColorPairContrastError', 'isHex8', 'isHexColor', 'hex8', 'alphaOf']) {
+      expect(controls, name).toHaveProperty(name);
+    }
+  });
+
+  it('the style barrel carries the one contrast implementation', async () => {
+    const style = await import('../src/style');
+    expect(style).toHaveProperty('contrastRatio');
+    expect(style).toHaveProperty('UI_PAIR_CONTRAST_FLOOR');
+    // And only one: a second definition anywhere in src would give the kit
+    // two answers to one question (siblings -101 and -108 import this one).
+    const definitions = SRC_TEXT.filter(([, text]) =>
+      /export\s+(?:const|function)\s+contrastRatio\b/.test(text),
+    );
+    expect(definitions.map(([file]) => file)).toEqual([
+      resolve(__dirname, '..', 'src', 'style', 'color.ts'),
+    ]);
+  });
+
+  it('the new exports are appended, not a rewrite of the barrel', () => {
+    // Five siblings claim `ts/README.md` and two claim `controls/index.ts`.
+    // Every overlap must be an append in a different place.
+    //
+    // CORRECTION BY lor-what-new-75 `implement` (round 2) — this asserted
+    // `lines.slice(0, 7)` equalled `carried` **positionally**, which is
+    // stricter than the invariant the comment above states, and it fails on
+    // precisely the case that invariant permits: lor-what-new-68 landed, and
+    // merging `integration/lor-what-new-59` put five toast exports between
+    // `'./Dialog'` and `'./ConfirmDialog'`. A sibling appending its own lines
+    // in its own place is the thing this file set out to allow; a positional
+    // slice calls it a rewrite. So what "not a rewrite" means is asserted
+    // instead — every carried line is still present, still in its original
+    // relative order, and this ticket's two lines come after all of them
+    // rather than displacing any. `src/controls/index.ts` is correct as it
+    // stands and is not touched.
+    const index = readFileSync(resolve(__dirname, '..', 'src', 'controls', 'index.ts'), 'utf8');
+    const lines = index.split('\n').filter((line) => line.startsWith('export'));
+    const carried = [
+      "export * from './inputs';",
+      "export * from './display';",
+      "export * from './feedback';",
+      "export * from './Dialog';",
+      "export * from './ConfirmDialog';",
+      "export * from './color';",
+      "export * from './colorHex';",
+    ];
+    const at = carried.map((line) => lines.indexOf(line));
+    // Named, so a removal says which line went rather than "-1 is not a number".
+    expect(carried.filter((_line, i) => at[i] === -1)).toEqual([]);
+    expect(at).toEqual([...at].sort((a, b) => a - b));
+    for (const added of ["export * from './colorArea';", "export * from './colorPair';"]) {
+      expect(lines).toContain(added);
+      expect(lines.indexOf(added)).toBeGreaterThan(Math.max(...at));
+    }
+  });
+
+  it('ColorArea, UiColorPicker and the pair helpers are callable from the barrel', () => {
+    expect(typeof ColorArea).toBe('function');
+    expect(typeof UiColorPicker).toBe('function');
+    expect(defaultUiColorPairs('dark').length).toBeGreaterThan(0);
+    expect(uiColorPair('Anchor', '#000000', '#ffffff').ratio).toBeGreaterThan(UI_PAIR_CONTRAST_FLOOR);
+    expect(contrastRatio('#000000', '#ffffff')).toBeCloseTo(21, 6);
+  });
+});
+
+// ── criterion 12 / finding lor-findings-triage-255 ────────────────────
+
+describe('criterion 12 — the echo guard is consumed once (color.tsx site)', () => {
+  /**
+   * The same defect as `colorArea.test.tsx`'s half of this criterion, in the
+   * other place this ticket holds an echo guard: `sameValue(emitted.current,
+   * value)` decides whether a value came back from the parent as an echo of
+   * one the picker emitted. It is asked about one arrival, so matching it must
+   * consume it. Left set, it calls every later arrival of that same value an
+   * echo too — and what rides on the answer here is the mode memory, so a
+   * parent re-applying a preset the picker emitted earlier keeps the *other*
+   * mode's stale colour instead of converting from the colour on screen.
+   *
+   * `rerender` rather than a state harness, because identity is the thing
+   * under test: each arrival below is a distinct object.
+   */
+  it('forgets the mode memory when the parent re-applies a value it emitted earlier', () => {
+    const onChange = vi.fn();
+    const { rerender } = render(<ColorPicker value={gradient('111111', '222222')} onChange={onChange} />);
+
+    // Switching to Color emits single('111111') and remembers the gradient.
+    fireEvent.click(screen.getByRole('button', { name: 'Color' }));
+    expect(onChange).toHaveBeenLastCalledWith({ type: 'single', color: '111111' });
+
+    // The parent stores it: one echo, which the guard exists for and which
+    // must not forget the gradient.
+    rerender(<ColorPicker value={{ type: 'single', color: '111111' }} onChange={onChange} />);
+
+    // The parent now re-applies that colour itself — a preset, an undo, a
+    // fresh object with nothing behind it. The picker did not emit this one,
+    // so what the gradient mode held no longer describes what is on screen.
+    rerender(<ColorPicker value={{ type: 'single', color: '111111' }} onChange={onChange} />);
+
+    onChange.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Gradient' }));
+    expect(onChange).toHaveBeenCalledWith({
+      type: 'gradient',
+      colorA: '111111',
+      colorB: '111111',
+      direction: 'horizontal',
+    });
+  });
+
+  it('still keeps the mode memory across the single echo of an emitted value', () => {
+    // The other half: consuming the guard must not make the echo itself
+    // forget, which is what `still remembers across a round trip the parent
+    // only echoed` above asserts for a cloning parent.
+    const onChange = vi.fn();
+    const { rerender } = render(<ColorPicker value={gradient('111111', '222222')} onChange={onChange} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Color' }));
+    rerender(<ColorPicker value={{ type: 'single', color: '111111' }} onChange={onChange} />);
+
+    onChange.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Gradient' }));
+    expect(onChange).toHaveBeenCalledWith(gradient('111111', '222222'));
   });
 });

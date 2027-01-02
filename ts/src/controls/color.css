@@ -124,3 +124,172 @@
 .le-color-swatch--disabled {
   opacity: 0.5;
 }
+
+/* ── The saturation/value area, and its two rails ──────────────────────
+   Layout only. The gradients that *are* the colour space — the hue ramp, the
+   plane's white and black overlays, the alpha ramp to the chosen colour — are
+   set inline by `colorArea.tsx`, because they are not the kit's palette and no
+   token could hold them. Nothing here animates: the point follows the pointer
+   because it is the value, not because it is a transition. */
+
+.le-color-area {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.le-color-area--disabled {
+  opacity: 0.5;
+}
+
+.le-color-area-plane {
+  position: relative;
+  block-size: var(--sp-7);
+  min-block-size: var(--sp-7);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-sm);
+  touch-action: none;
+  cursor: crosshair;
+}
+
+.le-color-area-overlay {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+/* Two-tone, and that is the point: a single stroke fails SC 1.4.11 somewhere in
+   the plane by construction, whereas ratio(C, white) x ratio(C, black) is 21
+   exactly, so the larger of the two is always at least 4.58. */
+.le-color-area-point,
+.le-color-area-knob {
+  position: absolute;
+  inline-size: var(--sp-3);
+  block-size: var(--sp-3);
+  margin-inline-start: calc(var(--sp-3) / -2);
+  margin-block-start: calc(var(--sp-3) / -2);
+  border: 1px solid var(--surface);
+  border-radius: var(--r-pill);
+  box-shadow: 0 0 0 1px var(--text);
+  pointer-events: none;
+}
+
+.le-color-area-knob {
+  inset-block-start: 50%;
+}
+
+.le-color-area-thumb {
+  position: absolute;
+  inline-size: var(--sp-1);
+  block-size: var(--sp-1);
+}
+
+.le-color-area-thumb:focus-visible,
+.le-color-area-rail:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+.le-color-area-rail {
+  position: relative;
+  display: block;
+  block-size: var(--sp-3);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-pill);
+  touch-action: none;
+  cursor: pointer;
+}
+
+/* The checkerboard an alpha rail and a translucent swatch are read against,
+   drawn from two surface tokens so it reads in both themes. */
+.le-color-area-alpha,
+.le-color-swatch--alpha {
+  background-color: var(--surface);
+  background-image:
+    linear-gradient(45deg, var(--surface-2) 25%, transparent 25%),
+    linear-gradient(-45deg, var(--surface-2) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, var(--surface-2) 75%),
+    linear-gradient(-45deg, transparent 75%, var(--surface-2) 75%);
+  background-size: var(--sp-2) var(--sp-2);
+  background-position: 0 0, 0 calc(var(--sp-2) / 2), calc(var(--sp-2) / 2) calc(var(--sp-2) / -2), calc(var(--sp-2) / -2) 0;
+}
+
+.le-color-area-alpha-ramp {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/* ── Caller-supplied swatches, on the content picker ───────────────────── */
+
+.le-color-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+}
+
+/* ── The UI pair grid ──────────────────────────────────────────────────
+   A radiogroup of measured pairs. Each option paints its own background and
+   typesets its own foreground — both from the pair, which is the whole point of
+   the type — so this sheet sets neither. */
+
+.le-color-pair-picker {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  font-family: var(--font-ui);
+  color: var(--text);
+}
+
+.le-color-pair-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1);
+  max-block-size: var(--sp-7);
+  overflow-y: auto;
+}
+
+.le-color-pair-option {
+  inline-size: var(--sp-7);
+  block-size: var(--sp-6);
+  border: 1px solid var(--border-2);
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.le-color-pair-option[aria-checked="true"] {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 1px;
+}
+
+.le-color-pair-option:focus-visible {
+  outline: 2px solid var(--accent-bright);
+  outline-offset: 2px;
+}
+
+.le-color-pair-glyph {
+  font-family: var(--font-ui);
+  font-size: var(--fs-label);
+  font-weight: var(--fw-semi);
+}
+
+/* Not dismissible and no retry, deliberately: a sub-floor swatch is a defect in
+   the caller's code, not a transient condition, and a dismiss control would
+   read as "all clear" over an illegible palette. */
+.le-color-pair-refused,
+.le-color-pair-none {
+  margin: 0;
+  font-size: var(--fs-label);
+  color: var(--dim);
+}
+
+/* ── The error row, beside the hex field ───────────────────────────────── */
+
+.le-color-error {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-label);
+  color: var(--crit);
+}
