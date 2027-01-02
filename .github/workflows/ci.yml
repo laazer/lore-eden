@@ -101,6 +101,11 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          # test_git_topology.py resolves the branch base against
+          # `origin/main`, which a depth-1 checkout never fetches. Same reason
+          # as `gates-tests`.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:

@@ -67,6 +67,7 @@ from lore_eden.security.authority import (
     removal_is_permitted,
     render_refusal,
 )
+from lore_eden.testing.git_topology import branch_base
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -793,25 +794,6 @@ class TestR12WrongBuildsAtThePolicyLevel:
         }
 
 
-def _branch_base() -> str | None:
-    """The commit this ticket's branch started from, or `None` if it cannot be resolved.
-
-    Not the merge base with `main`: a worktree's local `main` is routinely
-    hundreds of commits behind, and against such a base every file this feature
-    builds on reads as *added*. The orchestrator lands each ticket as a commit
-    whose subject begins `Land `, so the nearest such ancestor is where this
-    branch's own diff begins — which is what R11-AC-a/c is about.
-    """
-    found = run_git(["log", "--format=%H%x09%s", "-200", "HEAD"], cwd=REPO_ROOT)
-    if found.returncode != 0:
-        return None
-    for line in found.stdout.splitlines():
-        sha, _, subject = line.partition("\t")
-        if subject.startswith("Land "):
-            return sha
-    return None
-
-
 class TestR11DiffConstraints:
     """R11 — the gate and organisation constraints this change must not break."""
 
@@ -868,15 +850,15 @@ class TestR11DiffConstraints:
 
         This was never a claim about every later branch. It encodes *this*
         ticket's R11-AC-a/c — that this feature composes beside the capability
-        token rather than changing it — and `_branch_base()` is relative to
+        token rather than changing it — and the base is resolved against
         whatever HEAD it runs on, so on a later branch it asserts that branch's
         diff, not this one's. `capabilities.py`'s public surface stays pinned
         where it belongs: by `test_capability_tokens.py`'s `PUBLIC_SURFACE`.
         """
-        base = _branch_base()
-        if base is None:
-            pytest.skip("no landed ancestor commit to diff this branch against")
-        diff = run_git(["diff", "--stat", base, "--", relative], cwd=REPO_ROOT)
+        resolved = branch_base(REPO_ROOT)
+        if resolved.sha is None:
+            pytest.skip(resolved.skip_reason)
+        diff = run_git(["diff", "--stat", resolved.sha, "--", relative], cwd=REPO_ROOT)
         assert diff.returncode == 0
         assert diff.stdout.strip() == "", f"{relative} is modified by this branch"
 

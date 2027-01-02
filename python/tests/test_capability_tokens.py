@@ -80,6 +80,7 @@ from lore_eden.security.capabilities import (
     rotate_work_unit,
     verify_capability,
 )
+from lore_eden.testing.git_topology import branch_base
 from lore_eden.workflow.events import EventBus
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -1747,16 +1748,18 @@ class TestR11ExistingTokensUnchanged:
     def test_the_only_change_to_tokens_is_inside_its_docstring(self) -> None:
         """R11-AC-a — the whole seam is a docstring line.
 
-        Skipped where the merge base cannot be resolved (a shallow clone, a
-        detached build), because the assertion is about this branch's diff and
-        a missing base ref is not a failure of the code. The structural
-        snapshot above is what holds in that case.
+        Skipped where the base cannot be resolved (a shallow clone whose
+        common ancestor was cut away, a checkout with no trunk ref), because
+        the assertion is about this branch's diff and an unresolvable base is a
+        fact about the checkout rather than a failure of the code. The skip
+        carries the resolver's own diagnosis, and the structural snapshot above
+        is what holds in that case.
         """
-        base = _merge_base()
-        if base is None:
-            pytest.skip("no merge base with the default branch; see test_the_public_api_of_tokens_is_intact")
+        resolved = branch_base(REPO_ROOT)
+        if resolved.sha is None:
+            pytest.skip(f"{resolved.skip_reason}; see test_the_public_api_of_tokens_is_intact")
         docstring_span = _module_docstring_span(TOKENS_SOURCE)
-        for lineno in _changed_lines(base, "python/lore_eden/security/tokens.py"):
+        for lineno in _changed_lines(resolved.sha, "python/lore_eden/security/tokens.py"):
             assert docstring_span[0] <= lineno <= docstring_span[1], (
                 f"tokens.py:{lineno} is outside the module docstring; criterion 6 allows no other change"
             )
@@ -1768,19 +1771,10 @@ class TestR11ExistingTokensUnchanged:
         shape here: a suite that passes after its assertions were adjusted
         proves nothing about behaviour being unchanged.
         """
-        base = _merge_base()
-        if base is None:
-            pytest.skip("no merge base with the default branch")
-        assert _changed_lines(base, "python/tests/test_security.py") == []
-
-
-def _merge_base() -> str | None:
-    """The merge base with the default branch, or `None` if it cannot be resolved."""
-    for ref in ("origin/main", "main"):
-        found = run_git(["merge-base", "HEAD", ref], cwd=REPO_ROOT)
-        if found.returncode == 0 and found.stdout.strip():
-            return found.stdout.strip()
-    return None
+        resolved = branch_base(REPO_ROOT)
+        if resolved.sha is None:
+            pytest.skip(resolved.skip_reason)
+        assert _changed_lines(resolved.sha, "python/tests/test_security.py") == []
 
 
 def _changed_lines(base: str, path: str) -> list[int]:
