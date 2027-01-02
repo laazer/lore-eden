@@ -500,32 +500,6 @@ button.le-item__title {
   outline-offset: 2px;
 }
 
-.le-toast {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-3);
-  padding: var(--sp-3) var(--sp-4);
-  border-radius: var(--r-md);
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--sh-float);
-  border-inline-start: 3px solid var(--dim);
-  font-size: var(--fs-body);
-}
-
-.le-toast--ok { border-inline-start-color: var(--ok); }
-.le-toast--warn { border-inline-start-color: var(--warn); }
-.le-toast--crit { border-inline-start-color: var(--crit); }
-
-.le-toast__close {
-  margin-inline-start: auto;
-  background: none;
-  border: none;
-  color: var(--dim);
-  cursor: pointer;
-  font-size: var(--fs-body);
-}
-
 /* ConfirmDialog's own layout, and only that: the scrim, the panel, the
    elevation and both transitions come from the shared `<Dialog>` shell and live
    in `dialog.css`. */
