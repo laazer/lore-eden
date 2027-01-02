@@ -109,6 +109,7 @@ from lore_eden.security.escrow import (
     redeem_secret,
     sweep_escrow,
 )
+from lore_eden.testing.git_topology import branch_base
 from test_capability_tokens import PUBLIC_SURFACE
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -594,25 +595,6 @@ def imported_names(tree: ast.Module) -> tuple[set[str], set[str]]:
                 modules.add(node.module)
             names.update(alias.name for alias in node.names)
     return modules, names
-
-
-def branch_base() -> str | None:
-    """The commit this branch started from, or `None` if it cannot be resolved.
-
-    The same resolution `test_capability_authority.py:_branch_base` uses, and for
-    the same reason: a worktree's local `main` is routinely hundreds of commits
-    behind, so a merge base makes every file this ticket builds on read as added.
-    Reimplemented rather than imported — importing a private name from another
-    suite would couple the two files' internals.
-    """
-    found = run_git(["log", "--format=%H%x09%s", "-200", "HEAD"], cwd=REPO_ROOT)
-    if found.returncode != 0:
-        return None
-    for line in found.stdout.splitlines():
-        sha, _, subject = line.partition("\t")
-        if subject.startswith("Land "):
-            return sha
-    return None
 
 
 class TestCriterion1TheSentinelAppearsNowhere:
@@ -2249,11 +2231,11 @@ class TestCriterion10OneIdentifierRuleAndNothingNewInTheBarrel:
         for a docstring bullet plus nineteen exports, so the description goes in
         `python/README.md` — the precedent `authority.py` already set.
         """
-        base = branch_base()
-        if base is None:
-            pytest.skip("no landed ancestor commit to diff this branch against")
+        resolved = branch_base(REPO_ROOT)
+        if resolved.sha is None:
+            pytest.skip(resolved.skip_reason)
         relative = "python/lore_eden/security/__init__.py"
-        diff = run_git(["diff", "--stat", base, "--", relative], cwd=REPO_ROOT)
+        diff = run_git(["diff", "--stat", resolved.sha, "--", relative], cwd=REPO_ROOT)
         assert diff.returncode == 0
         assert diff.stdout.strip() == "", f"{relative} is modified by this branch"
 
@@ -2358,12 +2340,15 @@ class TestCriterion12TheNarrowedPin:
 
     `test_the_pinned_files_are_unchanged_by_this_branch` encodes
     lor-shared-groundwork-53's own R11-AC-a/c — "this feature composes beside the
-    token rather than changing it" — and `_branch_base()` is relative to whatever
-    HEAD it runs on. It was never a claim about every later branch. This ticket
+    token rather than changing it" — against a base resolved from whatever HEAD
+    it runs on. It was never a claim about every later branch. This ticket
     amends `capabilities.py` (the promotion, and two non-claim reasons) and
     `test_capability_tokens.py` (one `PUBLIC_SURFACE` row) deliberately, so the
     pin is narrowed rather than dodged: forking the validators into `escrow.py` to
     keep it green is the exact fork C1/D8 exists to prevent.
+
+    The rule the base itself follows is stated once, in
+    `lore_eden.testing.git_topology`.
     """
 
     @staticmethod
@@ -2442,9 +2427,9 @@ class TestCriterion12TheNarrowedPin:
         this suite fails for the same reason the pin would rather than leaving
         "it is green" to be checked by hand.
         """
-        base = branch_base()
-        if base is None:
-            pytest.skip("no landed ancestor commit to diff this branch against")
-        diff = run_git(["diff", "--stat", base, "--", relative], cwd=REPO_ROOT)
+        resolved = branch_base(REPO_ROOT)
+        if resolved.sha is None:
+            pytest.skip(resolved.skip_reason)
+        diff = run_git(["diff", "--stat", resolved.sha, "--", relative], cwd=REPO_ROOT)
         assert diff.returncode == 0
         assert diff.stdout.strip() == "", f"{relative} is modified by this branch"
