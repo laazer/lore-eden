@@ -6,14 +6,21 @@
  * <InstancesPanel client={client} project="shop" onError={(title, e) => toast(title, e)} />
  * ```
  *
- * Action failures are shown inline *and* passed to `onError`, so a host with
- * a toast system can route them there without the panel depending on it.
+ * An action that fails becomes a toast — a launch that did not happen is an
+ * *event*, it happened once at a moment the operator caused, and a toast is
+ * the shape of an event. `onError` is still called beside it, so a host that
+ * routes failures somewhere of its own keeps doing that.
+ *
+ * The **load** error stays inline, and that is not an oversight. A listing
+ * that will not load is a standing condition rather than an event: the panel
+ * has nothing to show and will still have nothing a minute from now, and a
+ * dismissible toast would let the operator dismiss the only explanation for an
+ * empty pane.
  */
 
 import React, { useCallback, useMemo } from 'react';
 
-import { Button, Skeleton } from '../controls';
-import { describeError } from '../util/errors';
+import { Button, Skeleton, ToastHost, classifyFailure, pushToast } from '../controls';
 import type { InstancesClient } from './client';
 import { InstanceRow } from './InstanceRow';
 import { LaunchForm } from './LaunchForm';
@@ -30,6 +37,14 @@ export interface InstancesPanelProps extends UseInstancesOptions {
   /** Called with the new instance once a launch is accepted. */
   onLaunched?(instance: InstanceView): void;
   heading?: string;
+  /**
+   * Mount a {@link ToastHost} beside the panel. On by default.
+   *
+   * A panel used standalone has to report its failures without the consumer
+   * wiring anything, and an application that mounts its own root host loses
+   * nothing by the duplicate: exactly one host renders the queue.
+   */
+  toastHost?: boolean;
 }
 
 export function InstancesPanel({
@@ -37,10 +52,10 @@ export function InstancesPanel({
   onError,
   onLaunched,
   heading = 'Local instances',
+  toastHost = true,
   ...options
 }: InstancesPanelProps): React.ReactElement {
   const state = useInstances(client, options);
-  const [actionError, setActionError] = React.useState<string | null>(null);
   // The id this operator just cleared, so focus can be put somewhere when the
   // control it would return to unmounts with the row. Keyed on that id and not
   // on "the list got shorter": a row another window dismissed, or the agent
@@ -58,9 +73,18 @@ export function InstancesPanel({
     setCleared(null);
   }, [cleared, state.listing]);
 
+  /**
+   * One failure, classified once.
+   *
+   * The toast's tone, its timer and the control it offers all come from the
+   * classified kind, never from the words the server chose — so a reworded
+   * detail cannot change which recovery the operator is offered. `retry` is
+   * handed over as the action that produced the failure, and the kit renders
+   * it only for the kinds that declare a retry can work.
+   */
   const report = useCallback(
-    (title: string, error: unknown) => {
-      setActionError(`${title}: ${describeError(error)}`);
+    (title: string, error: unknown, retry: () => void | Promise<unknown>) => {
+      pushToast(classifyFailure(error, { title, actions: { retry } }));
       onError?.(title, error);
     },
     [onError],
@@ -68,35 +92,40 @@ export function InstancesPanel({
 
   const launch = useCallback(
     (request: LaunchRequest) => {
-      setActionError(null);
-      state.launch(request).then(
-        (created) => onLaunched?.(created),
-        (error: unknown) => report('Launch failed', error),
-      );
+      const attempt = (): Promise<void> =>
+        state.launch(request).then(
+          (created) => {
+            onLaunched?.(created);
+          },
+          (error: unknown) => report('Launch failed', error, attempt),
+        );
+      void attempt();
     },
     [state, onLaunched, report],
   );
 
   const stop = useCallback(
     (instance: InstanceView) => {
-      setActionError(null);
-      state.stop(instance.id).then(
-        () => setCleared(instance.id),
-        (error: unknown) => report(`Could not stop ${instance.name}`, error),
-      );
+      const attempt = (): Promise<void> =>
+        state.stop(instance.id).then(
+          () => setCleared(instance.id),
+          (error: unknown) => report(`Could not stop ${instance.name}`, error, attempt),
+        );
+      void attempt();
     },
     [state, report],
   );
 
   const forget = useCallback(
     (instance: InstanceView) => {
-      setActionError(null);
-      state.forget(instance.id).then(
-        () => setCleared(instance.id),
-        // Never a silent close: a dialog that just vanished would leave the
-        // operator believing the record was cleared.
-        (error: unknown) => report(`Could not forget ${instance.name}`, error),
-      );
+      const attempt = (): Promise<void> =>
+        state.forget(instance.id).then(
+          () => setCleared(instance.id),
+          // Never a silent close: a dialog that just vanished would leave the
+          // operator believing the record was cleared.
+          (error: unknown) => report(`Could not forget ${instance.name}`, error, attempt),
+        );
+      void attempt();
     },
     [state, report],
   );
@@ -126,11 +155,6 @@ export function InstancesPanel({
         <div className="le-instances__error" role="alert">
           Could not load instances: {state.error.message}
           {state.listing !== null && ' — showing the last list that loaded.'}
-        </div>
-      )}
-      {actionError !== null && (
-        <div className="le-instances__error" role="alert">
-          {actionError}
         </div>
       )}
       {state.listing?.unreadable.map((bad) => (
@@ -172,6 +196,8 @@ export function InstancesPanel({
       {state.templates !== null && (
         <LaunchForm templates={state.templates} launching={state.launching} onLaunch={launch} />
       )}
+
+      {toastHost && <ToastHost />}
     </section>
   );
 }

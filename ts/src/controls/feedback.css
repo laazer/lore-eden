@@ -1,0 +1,109 @@
+/*
+ * What a toast WEARS — its silhouette, its tone stripe, its two-part body and
+ * the end-aligned slot its remedy and its dismiss control share.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: a toast is a composition of four
+ * parts whose relationship is the design, not a value. Tokens supply the
+ * surface, the shadow, the four tone colours and the spacing stops; what they
+ * cannot supply is that the tone arrives as a 3px inline-start rule rather
+ * than as a fill, that the body is a column that must be allowed to shrink so
+ * a long detail wraps instead of forcing the row wide, or that the remedy and
+ * the dismiss control carry the SAME `margin-inline-start: auto` so that
+ * whichever is absent the other does not collapse back against the text.
+ *
+ * WHY IT IS NOT IN `controls.css`: that sheet passed its 600-line cap, and a
+ * single sheet the whole primitive layer edits is the thing the cap exists to
+ * prevent. Split by component, following `inputs.css` and `dialog.css`. It is
+ * imported by `feedback.tsx`, which declares `Toast`, so a `Toast` rendered
+ * without `ToastHost` is still dressed.
+ *
+ * WHY IT IS NOT IN `toast.css`: that sheet is the HOST's — the anchored
+ * corner, the safe-area insets, the phone break — and its own header says it
+ * carries "nothing a toast itself wears". This is that nothing. Keeping them
+ * apart keeps the primitive usable by a consumer that anchors its own stack.
+ *
+ * `Spinner`'s rules stay in `controls.css` even though `feedback.tsx` declares
+ * it: the reduced-motion suppression at that file's tail names `.le-spinner`
+ * beside `.le-skeleton` and `.le-pill__dot`, and splitting the rule from its
+ * suppression is how a suppression stops firing.
+ */
+
+.le-toast {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-md);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--sh-float);
+  border-inline-start: 3px solid var(--dim);
+  font-size: var(--fs-body);
+}
+
+.le-toast--ok { border-inline-start-color: var(--ok); }
+.le-toast--warn { border-inline-start-color: var(--warn); }
+.le-toast--crit { border-inline-start-color: var(--crit); }
+
+/*
+ * The two-part body: what failed, and why.
+ *
+ * Not clamped. The measured worst case for a detail on this platform is 76
+ * characters — about two lines at this width — so clamping would trade hiding
+ * part of the only sentence explaining a failure against a layout nicety the
+ * measurement says would almost never fire.
+ */
+.le-toast__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  /* Without this a long detail refuses to wrap inside the flex row. */
+  min-width: 0;
+}
+
+.le-toast__title {
+  font-weight: 600;
+}
+
+.le-toast__detail {
+  color: var(--dim);
+}
+
+/*
+ * The remedy's control, end-aligned exactly as the dismiss control is.
+ *
+ * Both carry the same `margin-inline-start: auto`, and that is the point:
+ * whichever one is absent, the other must not collapse back against the text,
+ * or the primary action jumps across the footer as a toast gains or loses a
+ * remedy.
+ */
+.le-toast__action {
+  margin-inline-start: auto;
+  flex: none;
+  padding: var(--sp-1) var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--surface-2);
+  color: var(--text);
+  cursor: pointer;
+  font: inherit;
+}
+
+.le-toast__action--primary {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.le-toast__action:disabled {
+  cursor: default;
+  color: var(--dim);
+}
+
+.le-toast__close {
+  margin-inline-start: auto;
+  background: none;
+  border: none;
+  color: var(--dim);
+  cursor: pointer;
+  font-size: var(--fs-body);
+}

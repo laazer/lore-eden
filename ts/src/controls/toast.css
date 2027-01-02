@@ -1,0 +1,87 @@
+/*
+ * The corner the toast stack is anchored in, and nothing a toast itself wears.
+ *
+ * WHY THIS CANNOT BE EXPRESSED IN TOKENS: an anchored stack is a composition,
+ * not a value. Tokens supply the gap, the spacing stop, the two durations and
+ * the easing; what they cannot supply is that the stack is fixed to the
+ * viewport's bottom-right, that its inset is whichever is larger of our spacing
+ * and the device's own safe area, that the container must pass the pointer
+ * through while each toast catches it, or that on a phone the stack goes full
+ * width and sits above whatever bottom chrome the consuming application has.
+ * The last of those is a number only the consumer knows, so it arrives as
+ * `var(--le-toast-bottom-chrome, 88px)` set inline rather than as a token
+ * pretending one height answers for every application.
+ *
+ * The phone break itself is NOT here. A width media query in a published kit
+ * asks about the browser window when the thing that changed is the container,
+ * and the kit already owns one width vocabulary in `flex/breakpoints.ts`. The
+ * host reads it with `useScreenSize()` and adds `.le-toast-host--phone`.
+ *
+ * Reduced motion is this sheet's own job: there is no `ts/src/index.css`, so a
+ * kit stylesheet that carries motion and states no reduced-motion policy
+ * states none at all.
+ */
+
+.le-toast-host {
+  position: fixed;
+  right: max(var(--sp-4), env(safe-area-inset-right));
+  bottom: max(var(--sp-4), env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  align-items: flex-end;
+  max-inline-size: min(28rem, calc(100vw - 2 * var(--sp-4)));
+  font-family: var(--font-ui);
+  font-size: var(--fs-body);
+  /* The stack covers a corner of the page that is mostly empty. Letting it
+     swallow the clicks that land there would make the page unusable around a
+     toast nobody is reading; each toast takes its own input back below. */
+  pointer-events: none;
+}
+
+/*
+ * The stack goes full width on a phone, and clears the application's own
+ * bottom chrome.
+ *
+ * Floored at the safe area as well, because a device with a home indicator has
+ * both: the chrome height is what the application put there, and the inset is
+ * what the hardware takes.
+ */
+.le-toast-host--phone {
+  left: max(var(--sp-4), env(safe-area-inset-left));
+  bottom: calc(
+    max(var(--sp-4), env(safe-area-inset-bottom)) + var(--le-toast-bottom-chrome, 88px)
+  );
+  align-items: stretch;
+  max-inline-size: none;
+}
+
+.le-toast-host__item {
+  pointer-events: auto;
+  /* Entering on `--t-med` and leaving one step faster: the reader has already
+     seen what is going away. Opacity and transform only — a transition on a
+     layout property animates off the compositor and drags a relayout through
+     every frame, which is why the height floor is ratcheted in JavaScript
+     rather than eased. */
+  animation: le-toast-in var(--t-med) var(--ease-out);
+}
+
+@keyframes le-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(var(--sp-2));
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* A reader who asked for less motion did not mean "less of the ones somebody
+   remembered", so it is suppressed wholesale rather than per-animation. */
+@media (prefers-reduced-motion: reduce) {
+  .le-toast-host__item {
+    animation: none;
+  }
+}

@@ -21,6 +21,16 @@ import {
   LaunchForm,
 } from '../src/instances';
 import type { InstancesClient, InstanceListing, InstanceView, TemplateInfo } from '../src/instances';
+import { clearToasts } from '../src/controls/toastStore';
+
+// The panel now reports its action failures as toasts, and the toast queue is
+// deliberately a module rather than a React tree — so it outlives `cleanup()`.
+// Without this, one test's failure toast is still mounted for the next one,
+// and every `queryByRole('alert')` and `name: 'Dismiss'` assertion below reads
+// it as the panel's own.
+beforeEach(() => {
+  clearToasts();
+});
 
 const instance = (overrides: Partial<InstanceView> = {}): InstanceView => ({
   id: 'demo-api-abc123',
@@ -219,7 +229,10 @@ describe('InstancesPanel', () => {
     );
   });
 
-  it('shows a launch failure inline and hands it to the host', async () => {
+  it('reports a launch failure as a toast and hands it to the host', async () => {
+    // D12: a launch that did not happen is an event, so it is a toast — the
+    // title names the action and the scrubbed detail carries the server's own
+    // sentence. `onError` is called beside it, not instead of it.
     const onError = vi.fn();
     const client = fakeClient({ instances: [], unreadable: [] }, {
       launch: vi.fn().mockRejectedValue(new InstancesApiError(503, 'no free port')),
@@ -228,7 +241,9 @@ describe('InstancesPanel', () => {
     const form = await screen.findByRole('form', { name: 'Launch an instance' });
     fireEvent.change(within(form).getByLabelText('Worktree (required)'), { target: { value: '/w/main' } });
     fireEvent.click(within(form).getByRole('button', { name: 'Launch' }));
-    expect(await screen.findByText('Launch failed: no free port')).toBeInTheDocument();
+    const toast = await screen.findByRole('alert');
+    expect(toast).toHaveTextContent('Launch failed');
+    expect(toast).toHaveTextContent('no free port');
     expect(onError).toHaveBeenCalledWith('Launch failed', expect.any(InstancesApiError));
   });
 
@@ -376,7 +391,7 @@ describe('a forget in flight', () => {
   });
 
   it('never closes silently on a failure', async () => {
-    // R8.3.3. The panel's existing `actionError` line, which is a live region,
+    // R8.3.3. The failure is a toast now (D12), and it is still a live region
     // titled for the action that failed. A dialog that just vanished would
     // leave the operator believing the record was cleared.
     const onError = vi.fn();
@@ -389,7 +404,8 @@ describe('a forget in flight', () => {
       within(await screen.findByRole('dialog')).getByRole('button', { name: 'Forget record' }),
     );
     const alert = await screen.findByRole('alert');
-    expect(alert).toHaveTextContent('Could not forget api: disk is read-only');
+    expect(alert).toHaveTextContent('Could not forget api');
+    expect(alert).toHaveTextContent('disk is read-only');
     expect(onError).toHaveBeenCalledWith('Could not forget api', expect.any(InstancesApiError));
   });
 

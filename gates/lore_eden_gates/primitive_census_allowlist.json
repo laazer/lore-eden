@@ -2,7 +2,7 @@
   "source_root": "ts/src",
   "measured_at": "2026-12-22",
   "measured_at_sha": "465b194d4a2480bd1cbf27f7a42e511c6b07ef72",
-  "note": "Measured by ts_primitive_census_check.cjs on the working tree this commit introduces, whose parent is measured_at_sha. The figures are this commit's own, not copied from any plan version: 57 primitives under ts/src, 33 of them with no importer outside the tests, 40 absolute font-size literals in its stylesheets.",
+  "note": "Measured by ts_primitive_census_check.cjs on the working tree this commit introduces, whose parent is measured_at_sha: 59 primitives under ts/src, 32 of them with no importer outside the tests, 40 absolute font-size literals in its stylesheets. lor-what-new-68 removes `Toast` and adds no name: `ToastHost` renders `Toast` and `InstancesPanel` mounts `ToastHost`, so each has a non-barrel consumer under ts/src. The list may only shrink.",
   "reason": "No product app exists in this repository. Nothing outside ts/ imports @lore-eden/ui, so a primitive here can have a consumer only inside the kit itself, and a component the kit publishes for an application to mount has nowhere to be mounted. lor-what-new-61 builds that app; each of these is expected to leave the list when it does. The list may only shrink. Nothing is deleted to satisfy this gate.",
   "primitives": [
     "CanvasSurface",
@@ -36,7 +36,6 @@
     "TabView",
     "Textarea",
     "ThemeProvider",
-    "Toast",
     "VideoPlayer"
   ],
   "font_size_literals": 40
