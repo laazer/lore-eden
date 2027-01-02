@@ -60,6 +60,19 @@ export interface ToastProps {
    */
   actions?: React.ReactNode;
   tone?: ToastTone;
+  /**
+   * Whether the toast announces itself.
+   *
+   * Default `true`, which is the standalone component's existing behaviour:
+   * the tone picks `role="alert"` or `role="status"` and the role's implicit
+   * politeness is the whole mechanism. `false` renders no role and no
+   * `aria-live` at all — for a host that has already put the toast inside a
+   * live region of its own, where a role here would nest two of them and an
+   * implementation resolving politeness outward would downgrade a critical
+   * toast. Not `aria-live="off"`: an explicit off inside a live region is read
+   * inconsistently, and a missing role is unambiguous.
+   */
+  announce?: boolean;
   /** Milliseconds until it dismisses itself. Omit to make it stay. */
   duration?: number;
   onDismiss?: (reason: DismissReason) => void;
@@ -75,6 +88,7 @@ export function Toast({
   message,
   actions,
   tone = 'neutral',
+  announce = true,
   duration,
   onDismiss,
   closeLabel = 'Dismiss',
@@ -97,8 +111,10 @@ export function Toast({
   return (
     <div
       // `alert` interrupts; `status` waits for a pause. A warning that needs
-      // acting on earns the interruption, and a confirmation does not.
-      role={tone === 'crit' || tone === 'warn' ? 'alert' : 'status'}
+      // acting on earns the interruption, and a confirmation does not. Omitted
+      // outright when the toast does not announce — see {@link
+      // ToastProps.announce}.
+      role={announce ? (tone === 'crit' || tone === 'warn' ? 'alert' : 'status') : undefined}
       className={classes('le-toast', tone !== 'neutral' && `le-toast--${tone}`, className)}
       onKeyDown={onKeyDown}
     >

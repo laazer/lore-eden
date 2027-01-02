@@ -20,13 +20,51 @@
  * and the store's dedupe are what bound that, and they are the reason the host
  * needs no politeness of its own.
  *
- * ## The host is not a live region
+ * ## The host root is not a live region; two of its children are
  *
- * No `aria-live` and no `role` on the root. `role="status"` already carries an
- * implicit `aria-live="polite"` and `aria-atomic="true"`, and `role="alert"`
- * an implicit `assertive`; wrapping them in a region nests live regions, and
- * an implementation that resolves politeness outward *downgrades* a critical
- * toast. The region is the toast, which is where the role already is.
+ * No `aria-live` and no `role` on the root. Underneath it sit two regions that
+ * exist from the first render, before any toast does — `role="status"` /
+ * `aria-live="polite"` and `role="alert"` / `aria-live="assertive"` — and each
+ * entry renders inside whichever its tone selects. Three reasons it is shaped
+ * this way rather than with the role on the toast:
+ *
+ * - A live region inserted into the document at the same moment as its content
+ *   is unreliably announced. Several readers only watch regions they already
+ *   know about, so the region has to be there first and the toast has to
+ *   arrive into it.
+ * - One region whose `aria-live` is swapped per arriving toast does not work:
+ *   several readers latch politeness at insertion, so the swap silently
+ *   downgrades a critical toast on exactly the readers the split exists for.
+ * - The hosted toast therefore carries no role of its own (`announce={false}`).
+ *   A toast keeping its role inside a region nests two live regions, and an
+ *   implementation resolving politeness outward downgrades the critical one.
+ *
+ * Both regions carry an explicit `aria-atomic="false"`. `role="status"` and
+ * `role="alert"` both imply `aria-atomic="true"`, which re-reads the whole
+ * region on every arrival — with `MAX_TOASTS` of 4, a fourth failure would
+ * announce all four, and every deduped repeat would re-read the stack.
+ *
+ * Neither region carries an accessible name. They are corner chrome rather
+ * than landmarks anyone navigates to by name, and naming them would add two
+ * rotor entries that are empty most of the time.
+ *
+ * ## A dismissed toast leaves through a ghost
+ *
+ * `dismissToast` removes the entry at once; the node is held for
+ * {@link TOAST_EXIT_MS} with `.le-toast-host__item--leaving` on it and then
+ * unmounts. The ghost takes no input — `pointer-events: none` in the sheet and
+ * `inert` in the markup — so neither a second click nor a stray Enter lands on
+ * something already going.
+ *
+ * Only a **dismissal** ghosts. An eviction is the cap making room and
+ * `clearToasts()` is a reset: a host that ghosted every id which left the queue
+ * would hold a fifth node in a stack capped at four, and would leak one ghost
+ * per entry out of every test's `clearToasts()`.
+ *
+ * Under `prefers-reduced-motion: reduce` there is no ghost at all — the node
+ * goes on the dismissal itself and no exit timer is armed, which is what makes
+ * "removed at once" a removal rather than a shorter animation. The preference
+ * is asked fresh at every dismissal, on `Dialog.tsx`'s precedent.
  *
  * Nor does the host ever move focus when a toast arrives — the Alert Pattern's
  * own constraint, and the reason a toast cannot take the keyboard out of a
@@ -47,9 +85,12 @@ import { SCREEN_SIZES } from '../flex/breakpoints';
 import { LAYERS } from '../flex/layers';
 import { useScreenSize } from '../flex/useScreenSize';
 import { useHeightRatchet } from '../hooks/useHeightRatchet';
-import { classifyFailure, durationFor } from './classifyFailure';
+import { tokenSpecs } from '../tokens';
+import { devError } from '../util/devLog';
+import { classifyFailure } from './classifyFailure';
 import type { RetryAfterHint, ToastAction } from './classifyFailure';
 import { Toast } from './feedback';
+import type { ToastTone } from './feedback';
 import { pendingLabelFor } from './toastErrorKinds';
 import { dismissToast, getSnapshot, pushToast, useToasts } from './toastStore';
 import type { ToastEntry } from './toastStore';
@@ -69,6 +110,82 @@ export interface ToastHostProps {
   bottomChrome?: number;
   className?: string;
 }
+
+/**
+ * How long a dismissed toast stays mounted as a ghost, in milliseconds.
+ *
+ * Read off `--t-fast` rather than written beside it: vitest stubs `.css`
+ * imports and a browser resolves custom properties only once a stylesheet is
+ * attached, so nothing at runtime can ask the sheet how long its own exit is.
+ * Deriving it from the token is what keeps the timer and the animation the
+ * same length (`Dialog.tsx:61-72`, which does this for `--t-med`).
+ *
+ * One step faster than the entrance on purpose: the reader has already seen
+ * what is going away.
+ */
+export const TOAST_EXIT_MS = Math.round(
+  tokenSpecs.tFast.value.trim().endsWith('ms')
+    ? Number.parseFloat(tokenSpecs.tFast.value)
+    : Number.parseFloat(tokenSpecs.tFast.value) * 1000,
+);
+
+/** The query the exit is skipped for, asked by name so the answer means one thing. */
+const REDUCED_MOTION = '(prefers-reduced-motion: reduce)';
+
+/**
+ * Whether the reader has asked for less motion, asked fresh at every dismissal.
+ *
+ * `typeof` rather than optional chaining: jsdom ships no `matchMedia` at all,
+ * and the property's absence is an environment fact rather than an untrusted
+ * input. Asked at the dismissal rather than cached at import, because a reader
+ * who changes the setting mid-session means it from then on (`Dialog.tsx:76-88`).
+ *
+ * The `try` is not belt-and-braces. This is a published kit, and a consuming
+ * application's own `matchMedia` polyfill is a third shape beyond present and
+ * absent: one whose media parser rejects a query it does not know, or which
+ * answers with an object carrying no `matches`. Either would otherwise throw
+ * out of the operator's click and take the dismissal with it — the node would
+ * stay on screen with the entry already gone from the queue.
+ */
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false;
+  try {
+    return window.matchMedia(REDUCED_MOTION)?.matches === true;
+  } catch (error) {
+    // The operator asked for a dismissal, and they get one: a broken
+    // `matchMedia` is a defect in the host application's polyfill and the
+    // worst it may cost is the animation policy, never the dismissal. Reported
+    // on the developer channel, which is the reader who can fix it; a toast
+    // about it would be a toast about the toast system.
+    devError('[toast] matchMedia threw; treating the exit as motion-allowed', true, error);
+    return false;
+  }
+}
+
+/**
+ * The two live regions, in render order, each with the politeness it announces
+ * at and the tones it is the home of.
+ *
+ * Data rather than two pieces of JSX: the routing, the attributes and the class
+ * names are then one table a reader can check against the criterion, and the
+ * region a tone selects cannot drift from the politeness that tone needs.
+ */
+const REGIONS = [
+  { name: 'polite', role: 'status', live: 'polite' },
+  { name: 'assertive', role: 'alert', live: 'assertive' },
+] as const;
+
+type RegionName = (typeof REGIONS)[number]['name'];
+
+/**
+ * Which region a tone announces from.
+ *
+ * The same two branches the role on the toast element used to carry: a warning
+ * or an error earns the interruption, a confirmation or an information notice
+ * waits for a pause.
+ */
+const regionFor = (tone: ToastTone): RegionName =>
+  tone === 'crit' || tone === 'warn' ? 'assertive' : 'polite';
 
 // --- one host renders, however many are mounted ----------------------------
 
@@ -141,10 +258,21 @@ function detailFor(entry: ToastEntry): string | undefined {
 
 interface ToastHostItemProps {
   entry: ToastEntry;
+  /**
+   * Whether this node is a ghost — already out of the queue, fading out, and
+   * about to unmount.
+   */
+  leaving: boolean;
+  onDismiss(id: string): void;
   onKeyboardDismiss(id: string): void;
 }
 
-function ToastHostItem({ entry, onKeyboardDismiss }: ToastHostItemProps): React.ReactElement {
+function ToastHostItem({
+  entry,
+  leaving,
+  onDismiss,
+  onKeyboardDismiss,
+}: ToastHostItemProps): React.ReactElement {
   const { ref, minBlockSize } = useHeightRatchet(entry.id);
   // Which action is running, by index. Held here rather than in the store so a
   // deduped repeat — which replaces the entry object — cannot re-enable a
@@ -205,19 +333,35 @@ function ToastHostItem({ entry, onKeyboardDismiss }: ToastHostItemProps): React.
   return (
     <div
       ref={ref as React.RefObject<HTMLDivElement>}
-      className="le-toast-host__item"
+      // The id in the markup so the keyboard hand-off can resolve its index and
+      // its candidate list in the SAME order — over the live items, in DOM
+      // order — rather than taking the index from the queue and the list from
+      // the document. With a ghost in the tree and two regions grouping the
+      // column by severity, those two orders no longer agree, and focus handed
+      // to `closes[at + 1]` lands on a node that is about to unmount.
+      data-toast-id={entry.id}
+      className={leaving ? 'le-toast-host__item le-toast-host__item--leaving' : 'le-toast-host__item'}
+      // `pointer-events: none` stops a click and does not stop Enter, and a
+      // control that takes focus one exit step before it unmounts drops focus
+      // to <body>. `inert` takes the whole ghost out of the tab order and out
+      // of the accessibility tree at once, which is the same statement the
+      // sheet makes for the pointer.
+      inert={leaving}
       style={minBlockSize === undefined ? undefined : { minBlockSize }}
     >
       <Toast
         tone={entry.tone}
         title={entry.title}
         detail={detailFor(entry)}
-        duration={durationFor({
-          tone: entry.tone,
-          actions: entry.actions,
-          retryAfter: entry.retryAfter,
-        })}
-        onDismiss={() => dismissToast(entry.id)}
+        // The one resolution, read off the entry the queue published — the host
+        // resolves nothing. A ghost is given none at all: its entry is already
+        // out of the queue, and re-arming a dismissal timer on something that
+        // is already leaving is a callback with nothing left to dismiss.
+        duration={leaving ? undefined : entry.durationMs}
+        // The hosted toast announces nothing itself: it is already inside one
+        // of the host's two live regions, and a role here would nest two.
+        announce={false}
+        onDismiss={() => onDismiss(entry.id)}
         onKeyDown={handleKeyDown}
         // ux-ok: zero actions is D8's own rule, not an unhandled empty case —
         // the kit renders no control it has no handler for, and a disabled
@@ -255,6 +399,19 @@ export function ToastHost({ bottomChrome, className }: ToastHostProps): React.Re
   /** Where focus was before it entered the host, so dismissal can give it back. */
   const origin = useRef<HTMLElement | null>(null);
 
+  /**
+   * The toasts that have left the queue and are still on screen.
+   *
+   * Local to the host rather than in the store: a ghost is a render of
+   * something that is no longer queued, and putting it back in the queue would
+   * make it count against `MAX_TOASTS`, take part in the dedupe, and reach
+   * every other consumer of the snapshot as a live toast. Held as the entries
+   * themselves because the queue no longer has them to look up.
+   */
+  const [leaving, setLeaving] = useState<ToastEntry[]>([]);
+  /** Every pending exit timer, so an unmount leaves none firing into nothing. */
+  const exits = useRef<Set<number>>(new Set());
+
   const tokenRef = useRef<object | null>(null);
   if (tokenRef.current === null) tokenRef.current = {};
   const token = tokenRef.current;
@@ -281,18 +438,69 @@ export function ToastHost({ bottomChrome, className }: ToastHostProps): React.Re
     return () => document.removeEventListener('focusin', remember);
   }, []);
 
-  const onKeyboardDismiss = useCallback((id: string): void => {
-    // Resolved before the dismissal, while the dismissed toast is still in the
-    // queue: afterwards there is no "next" to find relative to it.
-    const at = getSnapshot().findIndex((entry) => entry.id === id);
-    const closes = rootRef.current
-      ? [...rootRef.current.querySelectorAll<HTMLElement>('.le-toast__close')]
-      : [];
-    const next = at >= 0 ? closes[at + 1] : undefined;
-    dismissToast(id);
-    if (next !== undefined) next.focus();
-    else origin.current?.focus();
+  useEffect(() => {
+    const pending = exits.current;
+    return () => {
+      // A host can unmount mid-fade — a route change, or the leading host
+      // handing rendering to a survivor. Its ghosts go with it, so their timers
+      // have nothing left to remove.
+      for (const timer of pending) clearTimeout(timer);
+      pending.clear();
+    };
   }, []);
+
+  /**
+   * Dismiss one toast, through the ghost step unless motion is suppressed.
+   *
+   * The entry is read out of the queue first and kept: the ghost has to render
+   * the same toast for one more step, and by then the queue no longer holds it.
+   * An id that is in no queue is a second click on something already going, and
+   * does nothing at all.
+   */
+  const dismiss = useCallback((id: string): void => {
+    const entry = getSnapshot().find((queued) => queued.id === id);
+    if (entry === undefined) return;
+    dismissToast(id);
+    if (prefersReducedMotion()) return;
+    setLeaving((held) => [...held, entry]);
+    const timer = window.setTimeout(() => {
+      exits.current.delete(timer);
+      setLeaving((held) => held.filter((ghost) => ghost.id !== id));
+    }, TOAST_EXIT_MS);
+    // One deadline per id rather than one per host: two dismissals half an exit
+    // apart would otherwise either drop the first ghost early or carry it past
+    // its own exit.
+    exits.current.add(timer);
+  }, []);
+
+  const onKeyboardDismiss = useCallback(
+    (id: string): void => {
+      // The index and the candidate list are both resolved over the LIVE items
+      // in DOM order. Taking the index from the queue and the list from the
+      // document is what the host used to do, and two deltas broke the
+      // agreement those two orders rested on: a ghost puts a dismiss control in
+      // the tree that is in no snapshot, and the two regions group the column
+      // by severity so the DOM order is no longer the arrival order.
+      const root = rootRef.current;
+      const live = root
+        ? [
+            ...root.querySelectorAll<HTMLElement>(
+              '.le-toast-host__item:not(.le-toast-host__item--leaving)',
+            ),
+          ]
+        : [];
+      const at = live.findIndex((node) => node.dataset.toastId === id);
+      // Escape out of a ghost. Its id is in no queue, so there is nothing to
+      // dismiss — and nothing to hand focus away from either: a fallback to the
+      // origin here would pull the operator off the toast they were reading.
+      if (at < 0) return;
+      const next = live[at + 1]?.querySelector<HTMLElement>('.le-toast__close') ?? undefined;
+      dismiss(id);
+      if (next !== undefined) next.focus();
+      else origin.current?.focus();
+    },
+    [dismiss],
+  );
 
   const style: React.CSSProperties = { zIndex: LAYERS.notification };
   if (bottomChrome !== undefined) {
@@ -304,18 +512,53 @@ export function ToastHost({ bottomChrome, className }: ToastHostProps): React.Re
     .filter(Boolean)
     .join(' ');
 
+  // The live queue first, then the ghosts: a node that is on its way out sits
+  // below the stack it is leaving rather than holding the place it had.
+  const rendered: { entry: ToastEntry; leaving: boolean }[] = leading
+    ? [
+        ...entries.map((entry) => ({ entry, leaving: false })),
+        ...leaving.map((entry) => ({ entry, leaving: true })),
+      ]
+    : [];
+
   return (
     <div ref={rootRef} className={classes} style={style}>
-      {leading &&
-        entries.map((entry) => (
-          // ux-ok: an empty queue renders an empty container, deliberately —
-          // there is no "No notifications" placeholder to write. The host is a
-          // reporting surface, and permanent chrome announcing nothing is the
-          // state it is defined not to have. Nor can empty be mistaken for
-          // failed here, which is what this rule guards: a failure on this
-          // surface *is* a toast, so the two states cannot look alike.
-          <ToastHostItem key={entry.id} entry={entry} onKeyboardDismiss={onKeyboardDismiss} />
-        ))}
+      {REGIONS.map((region) => (
+        // ux-ok: the two regions are fixed chrome rather than a list with an
+        // empty case — they are always exactly these two, whatever the queue
+        // holds. What each renders inside it is waived below.
+        <div
+          key={region.name}
+          className={`le-toast-host__region le-toast-host__region--${region.name}`}
+          role={region.role}
+          aria-live={region.live}
+          // Explicit, against the `true` both roles imply: atomic re-reads the
+          // whole region on every arrival, so a fourth failure would announce
+          // all four and every deduped repeat would re-read the stack.
+          aria-atomic="false"
+        >
+          {/* ux-ok: an empty region renders nothing at all, deliberately — no
+              "No notifications" placeholder, no heading, no count. The host is
+              a reporting surface, and permanent chrome announcing nothing is
+              the state it is defined not to have. Nor can empty be mistaken
+              for a failed load, which is what this rule guards: a failure on
+              this surface *is* a toast, so the two states cannot look alike.
+              The regions themselves stay mounted while empty, because a live
+              region inserted into the document with its content is unreliably
+              announced. */}
+          {rendered
+            .filter((item) => regionFor(item.entry.tone) === region.name)
+            .map((item) => (
+              <ToastHostItem
+                key={item.entry.id}
+                entry={item.entry}
+                leaving={item.leaving}
+                onDismiss={dismiss}
+                onKeyboardDismiss={onKeyboardDismiss}
+              />
+            ))}
+        </div>
+      ))}
     </div>
   );
 }

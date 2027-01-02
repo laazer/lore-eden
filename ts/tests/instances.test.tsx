@@ -32,6 +32,27 @@ beforeEach(() => {
   clearToasts();
 });
 
+/**
+ * The alerts the PANEL itself raises, which is what every case below asks about.
+ *
+ * `ToastHost` pre-mounts two empty severity live regions from its very first
+ * render (lor-what-new-133 AC1 40864a8b02e8) and the panel mounts a host by
+ * default, so a document-scoped `role="alert"` query now matches the assertive
+ * region in every tree this file renders — whether or not anything was
+ * reported. That made three assertions here false: one `findByRole('alert')`
+ * that began matching two elements, and two `queryByRole('alert')` prohibitions
+ * that began matching the empty region.
+ *
+ * Narrowed rather than deleted (AC9 9cd40fb0e5c6): each still asserts what it
+ * was written to assert — whether the PANEL reported a failure. The regions are
+ * excluded by where they live and not by being empty, because an empty panel
+ * banner would otherwise read as the region and the prohibitions would stop
+ * distinguishing the two. A toast's own text is still reachable through the
+ * region, which is why the launch-failure case below is unchanged.
+ */
+const panelAlerts = (): HTMLElement[] =>
+  screen.queryAllByRole('alert').filter((node) => node.closest('.le-toast-host') === null);
+
 const instance = (overrides: Partial<InstanceView> = {}): InstanceView => ({
   id: 'demo-api-abc123',
   project: 'demo',
@@ -154,7 +175,8 @@ describe('InstancesPanel', () => {
       list: vi.fn().mockRejectedValue(new Error('connection refused')),
     });
     render(<InstancesPanel client={client} />);
-    expect(await screen.findByRole('alert')).toHaveTextContent('connection refused');
+    await waitFor(() => expect(panelAlerts(), 'the panel raised no alert of its own').toHaveLength(1));
+    expect(panelAlerts()[0]).toHaveTextContent('connection refused');
     expect(screen.queryByText(/Nothing is running/)).not.toBeInTheDocument();
   });
 
@@ -291,7 +313,7 @@ describe('a row whose liveness could not be proved', () => {
     // an error banner for something that may be running fine.
     render(<InstancesPanel client={fakeClient({ instances: [unprovable()], unreadable: [] })} />);
     await screen.findByText(/Was launched as pid 461/);
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(panelAlerts(), 'an unanswerable probe was reported as a failure').toEqual([]);
   });
 
   it('keeps the stalled note independent of it', async () => {
@@ -540,7 +562,7 @@ describe('an unprovable row is not a panel failure', () => {
     render(<InstancesPanel client={fakeClient({ instances: [unprovable()], unreadable: [] })} />);
     expect(await screen.findByText("Can't tell")).toBeInTheDocument();
     expect(screen.queryByText(/Could not load instances/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(panelAlerts(), 'an unprovable row raised a panel-level alert').toEqual([]);
   });
 
   it('is not mistaken for an empty list', async () => {

@@ -29,8 +29,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ClassifiedFailure } from '../src/controls/classifyFailure';
 import { ToastHost } from '../src/controls/ToastHost';
 import { clearToasts, getSnapshot, pushToast } from '../src/controls/toastStore';
+import { tokenSpecs } from '../src/tokens';
 
 const ORIGINAL_WIDTH = window.innerWidth;
+
+/**
+ * How long the leaving ghost is held, derived the same way the host derives it.
+ *
+ * Derived here rather than imported from `ToastHost` on purpose: AC1 requires
+ * `toastHost.test.tsx:145-156` to stay green, and a named import of a constant
+ * the host has not grown yet fails the whole module at load, taking that case
+ * with it. The assertion that the host's own constant equals this number — the
+ * one that catches a host holding a literal — lives in `toastAnnounce.test.tsx`
+ * and `toastContract.test.ts`.
+ */
+const TOAST_EXIT_MS = Math.round(
+  tokenSpecs.tFast.value.trim().endsWith('ms')
+    ? Number.parseFloat(tokenSpecs.tFast.value)
+    : Number.parseFloat(tokenSpecs.tFast.value) * 1000,
+);
 
 /** Set the viewport before a render; `resizeTo` changes it after one. */
 function viewport(width: number): void {
@@ -133,13 +150,37 @@ describe('a deduped repeat remounts no DOM node (R2, AC2 9b33ca312877)', () => {
 // ── R3 — announcement, roles, focus ───────────────────────────────────
 
 describe('toasts are announced, and the host is not a live region (R3, AC3 6b484b808d1f)', () => {
-  it('puts role=alert on a warn or crit toast and role=status otherwise', () => {
+  it('announces a warn or crit toast from the assertive region and the rest from the polite one', () => {
+    // Rewritten by lor-what-new-133 AC2 (3aae96e9aa0d), not deleted: the
+    // urgency each tone announces at is still the assertion, and it still has
+    // exactly two branches. What moved is WHERE the urgency lives. The role
+    // used to sit on the toast element itself, which meant the live region was
+    // created at the same moment as its content — unreliably announced — and
+    // meant a hosted toast inside any container region nested two of them. The
+    // role now sits on one of two pre-mounted sibling regions and the hosted
+    // toast carries none, so the tone picks a region instead of an attribute.
+    // Settled on operator question a2c45c14. The full routing table, over all
+    // four tones and all fifteen classified kinds, is in `toastAnnounce.test.tsx`.
     pushToast(failure({ kind: 'server_fault', title: 'Launch failed' }));
     pushToast({ tone: 'ok', title: 'Saved' });
-    render(<ToastHost />);
+    const { container } = render(<ToastHost />);
+
     // `server_fault` is a crit kind; the notice is `ok`.
-    expect(screen.getByText('Launch failed').closest('.le-toast')).toHaveAttribute('role', 'alert');
-    expect(screen.getByText('Saved').closest('.le-toast')).toHaveAttribute('role', 'status');
+    const loud = screen.getByText('Launch failed').closest('.le-toast-host__region');
+    const calm = screen.getByText('Saved').closest('.le-toast-host__region');
+    expect(loud, 'the crit toast renders in no region at all').toBeTruthy();
+    expect(calm, 'the ok notice renders in no region at all').toBeTruthy();
+    expect(loud).toHaveAttribute('role', 'alert');
+    expect(loud).toHaveAttribute('aria-live', 'assertive');
+    expect(calm).toHaveAttribute('role', 'status');
+    expect(calm).toHaveAttribute('aria-live', 'polite');
+    expect(loud, 'both toasts landed in one region; the tone chose nothing').not.toBe(calm);
+
+    // And the toast elements themselves announce nothing, so the two regions
+    // are the only live regions in the tree.
+    for (const toast of container.querySelectorAll('.le-toast')) {
+      expect(toast.getAttribute('role'), 'a hosted toast still announces itself').toBeNull();
+    }
   });
 
   it('gives the host root no aria-live and no role', () => {
@@ -176,12 +217,28 @@ describe('toasts are announced, and the host is not a live region (R3, AC3 6b484
   });
 
   it('dismisses the toast focus is inside when Escape is pressed', () => {
-    pushToast(failure());
-    const { container } = render(<ToastHost />);
-    const close = container.querySelector<HTMLButtonElement>('.le-toast__close')!;
-    act(() => close.focus());
-    fireEvent.keyDown(close, { key: 'Escape' });
-    expect(container.querySelectorAll('.le-toast')).toHaveLength(0);
+    // Rewritten by lor-what-new-133 AC6 (9572d6fdacd4): the dismissal now
+    // leaves through a ghost step, so the node outlives `dismissToast` by
+    // `TOAST_EXIT_MS` and "gone" is two observations rather than one. The
+    // queue is the statement about the dismissal; the DOM is the statement
+    // about the exit. Counting nodes alone would now read a correct host as
+    // broken, and loosening this to "the entry left the queue" would stop
+    // asserting that the node ever goes away.
+    vi.useFakeTimers();
+    try {
+      pushToast(failure());
+      const { container } = render(<ToastHost />);
+      const close = container.querySelector<HTMLButtonElement>('.le-toast__close')!;
+      act(() => close.focus());
+      fireEvent.keyDown(close, { key: 'Escape' });
+      expect(getSnapshot(), 'Escape did not dismiss the toast').toHaveLength(0);
+      act(() => {
+        vi.advanceTimersByTime(TOAST_EXIT_MS);
+      });
+      expect(container.querySelectorAll('.le-toast')).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('does not swallow Escape when focus is elsewhere', () => {

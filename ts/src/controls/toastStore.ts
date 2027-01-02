@@ -32,11 +32,20 @@
  * is a per-toast count rather than a draw from the same counter, so the same
  * sequence of pushes produces the same queue twice — which a global counter,
  * being global, could not.
+ *
+ * ## The dwell is resolved here, once
+ *
+ * `entryFor` asks `durationFor` and writes the answer onto the entry as
+ * `durationMs`. The host reads it and resolves nothing: two readers of one
+ * rule are two readers free to disagree, and a call site that could pass a
+ * duration of its own would be an override of a decision the tone owns. There
+ * is no `duration` field on `ToastInput` for that reason.
  */
 
 import { useSyncExternalStore } from 'react';
 
 import { devError } from '../util/devLog';
+import { durationFor } from './classifyFailure';
 import type { ClassifiedFailure, RetryAfterHint, ToastAction } from './classifyFailure';
 import type { ToastTone } from './feedback';
 import { TOAST_ERROR_KINDS, type ToastErrorKind } from './toastErrorKinds';
@@ -82,6 +91,16 @@ export interface ToastEntry {
   message?: string;
   actions: ToastAction[];
   retryAfter?: RetryAfterHint;
+  /**
+   * How long this toast stays, in milliseconds. Absent means until dismissed.
+   *
+   * Resolved once, here, by `durationFor` — and absent rather than `0`, which
+   * would read as "leave immediately". The host used to resolve it per render,
+   * which left two readers of one rule free to disagree: the dismissal timer
+   * and anything else that wanted to know. There is one value now and it is on
+   * the entry, so every consumer reads the same number.
+   */
+  durationMs?: number;
 }
 
 const isFailure = (input: ToastInput): input is ClassifiedFailure =>
@@ -132,6 +151,23 @@ function publish(): void {
   }
 }
 
+/**
+ * Write the resolved dwell onto an entry, or leave the field off entirely.
+ *
+ * Off rather than `undefined`-valued: `'durationMs' in entry` is then the same
+ * question as "does this toast leave on its own", and a consumer cannot read
+ * an explicit `undefined` as a dwell of nothing.
+ */
+function withDwell(entry: ToastEntry): ToastEntry {
+  const ms = durationFor({
+    tone: entry.tone,
+    actions: entry.actions,
+    retryAfter: entry.retryAfter,
+  });
+  if (ms !== undefined) entry.durationMs = ms;
+  return entry;
+}
+
 function entryFor(input: ToastInput, id: string, revision: number): ToastEntry {
   if (isFailure(input)) {
     const entry: ToastEntry = {
@@ -144,9 +180,9 @@ function entryFor(input: ToastInput, id: string, revision: number): ToastEntry {
       actions: input.actions,
     };
     if (input.retryAfter !== undefined) entry.retryAfter = input.retryAfter;
-    return entry;
+    return withDwell(entry);
   }
-  return {
+  return withDwell({
     id,
     revision,
     // The store's own narrowing, so a tone the compiler already refused cannot
@@ -155,7 +191,7 @@ function entryFor(input: ToastInput, id: string, revision: number): ToastEntry {
     title: input.title,
     message: input.message,
     actions: [],
-  };
+  });
 }
 
 /**

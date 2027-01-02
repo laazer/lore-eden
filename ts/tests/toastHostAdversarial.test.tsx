@@ -50,8 +50,31 @@ import { durationFor } from '../src/controls/classifyFailure';
 import { TOAST_ERROR_KINDS, type ToastErrorKind } from '../src/controls/toastErrorKinds';
 import { ToastHost } from '../src/controls/ToastHost';
 import { MAX_TOASTS, clearToasts, getSnapshot, pushToast } from '../src/controls/toastStore';
+import { tokenSpecs } from '../src/tokens';
 
 const ORIGINAL_WIDTH = window.innerWidth;
+
+/**
+ * How long the leaving ghost is held — lor-what-new-133 AC6 (9572d6fdacd4).
+ *
+ * Every "the toast is gone" assertion below now has two halves: the entry left
+ * the queue, and the node left the tree one exit later. Derived from the token
+ * rather than imported from `ToastHost`, so this file still loads before the
+ * host grows its constant; the assertion that the host's own number equals this
+ * one lives in `toastAnnounce.test.tsx`.
+ */
+const TOAST_EXIT_MS = Math.round(
+  tokenSpecs.tFast.value.trim().endsWith('ms')
+    ? Number.parseFloat(tokenSpecs.tFast.value)
+    : Number.parseFloat(tokenSpecs.tFast.value) * 1000,
+);
+
+/** Run the exit out, so a node that is only a ghost has unmounted. */
+function flushExit(): void {
+  act(() => {
+    vi.advanceTimersByTime(TOAST_EXIT_MS);
+  });
+}
 
 function viewport(width: number): void {
   Object.defineProperty(window, 'innerWidth', { value: width, configurable: true });
@@ -125,7 +148,12 @@ describe('the host withdraws a toast exactly when durationFor says (D2, AC5 4bfa
         act(() => {
           vi.advanceTimersByTime(2);
         });
-        if (toasts(view.container).length !== 0) late.push(`${kind} outstayed ${expected}ms`);
+        // The dismissal is the QUEUE losing the entry. The node outlives it by
+        // one exit step (AC6), so counting nodes two milliseconds after the
+        // deadline would read a correct host as a late one.
+        if (getSnapshot().length !== 0) late.push(`${kind} outstayed ${expected}ms`);
+        flushExit();
+        if (toasts(view.container).length !== 0) late.push(`${kind} never unmounted its ghost`);
       }
       view.unmount();
     }
@@ -168,7 +196,9 @@ describe('the host withdraws a toast exactly when durationFor says (D2, AC5 4bfa
       act(() => {
         vi.advanceTimersByTime(2);
       });
-      expect(toasts(view.container), `the ${tone} notice outstayed ${duration}ms`).toHaveLength(0);
+      expect(getSnapshot(), `the ${tone} notice outstayed ${duration}ms`).toHaveLength(0);
+      flushExit();
+      expect(toasts(view.container), `the ${tone} notice left a ghost behind`).toHaveLength(0);
       view.unmount();
     }
   });
@@ -189,12 +219,22 @@ describe('the host withdraws a toast exactly when durationFor says (D2, AC5 4bfa
     act(() => {
       vi.advanceTimersByTime(3001);
     });
-    expect(screen.queryByText('First'), 'the first toast outstayed its duration').toBeNull();
-    expect(screen.getByText('Second'), 'the first toast’s timer took the second one').toBeInTheDocument();
+    // Read off the queue rather than the DOM: at t=4001 the first toast has
+    // been dismissed and its node is a ghost for one more exit step (AC6), so
+    // `queryByText` still finds it and would read a correct host as a late one.
+    expect(
+      getSnapshot().map((entry) => entry.title),
+      'the first toast outstayed its duration, or its timer took the second one',
+    ).toEqual(['Second']);
+    expect(screen.getByText('Second')).toBeInTheDocument();
+    flushExit();
+    expect(screen.queryByText('First'), 'the first toast’s ghost never unmounted').toBeNull();
 
     act(() => {
       vi.advanceTimersByTime(1000);
     });
+    expect(getSnapshot(), 'the second toast outstayed its own duration').toHaveLength(0);
+    flushExit();
     expect(screen.queryByText('Second')).toBeNull();
   });
 
@@ -239,7 +279,9 @@ describe('the host withdraws a toast exactly when durationFor says (D2, AC5 4bfa
         vi.advanceTimersByTime(1500);
       });
     }
-    expect(toasts(view.container), 'a repeat extended the toast past its duration').toHaveLength(0);
+    expect(getSnapshot(), 'a repeat extended the toast past its duration').toHaveLength(0);
+    flushExit();
+    expect(toasts(view.container), 'the expired toast never unmounted its ghost').toHaveLength(0);
   });
 });
 
@@ -269,18 +311,30 @@ describe('a toast keeps its DOM node through an eviction (R2, AC2 9b33ca312877)'
   });
 
   it('remounts none of the survivors when one in the middle is dismissed', () => {
+    // Fake timers for this case alone: the dismissed node is a ghost for one
+    // exit step (AC6) and the survivors can only be counted once it has gone,
+    // which is not something to spend 120ms of real wall clock on.
+    vi.useFakeTimers();
     for (let index = 0; index < 3; index += 1) {
       pushToast(failure({ title: `Failure ${index}` }));
     }
     const { container } = render(<ToastHost />);
     const [first, , third] = toasts(container);
 
-    fireEvent.click(toasts(container)[1].querySelector<HTMLButtonElement>('.le-toast__close')!);
+    act(() => {
+      fireEvent.click(toasts(container)[1].querySelector<HTMLButtonElement>('.le-toast__close')!);
+    });
+    // The dismissed node is a ghost for one exit step (AC6), so the survivors
+    // are counted once it has gone. Fake timers for this case alone, because
+    // the identity assertion is the point and a real 120ms wait is not.
+    expect(getSnapshot(), 'the middle toast was not dismissed').toHaveLength(2);
+    flushExit();
 
     const after = toasts(container);
     expect(after).toHaveLength(2);
-    expect(after[0]).toBe(first);
+    expect(after[0], 'the ghost step remounted the toast before it').toBe(first);
     expect(after[1], 'dismissing the middle toast remounted the one after it').toBe(third);
+    vi.useRealTimers();
   });
 
   it('keeps the in-flight control in place when an identical failure repeats', () => {
@@ -362,7 +416,14 @@ describe('the duplicate-mount guard releases what it takes (D12)', () => {
 // ── 4. Roles, enumerated over the table ───────────────────────────────
 
 describe('every kind announces at the urgency its tone declares (R3, AC3 6b484b808d1f)', () => {
-  it('puts role=alert on exactly the warn and crit kinds', () => {
+  it('renders exactly the warn and crit kinds in the region that interrupts', () => {
+    // Rewritten by lor-what-new-133 AC2 (3aae96e9aa0d), not deleted: still one
+    // assertion per kind over the whole table, still the same two branches, and
+    // still the defect it was written for — a FUTURE kind whose tone makes it
+    // an interruption and whose markup says otherwise. What changed is that the
+    // urgency now lives on one of two pre-mounted sibling regions rather than
+    // on the toast element, because a region created with its content is
+    // unreliably announced and a toast keeping its role inside one nests two.
     const wrong: string[] = [];
     for (const kind of kindNames()) {
       clearToasts();
@@ -370,8 +431,12 @@ describe('every kind announces at the urgency its tone declares (R3, AC3 6b484b8
       const expected = tone === 'warn' || tone === 'crit' ? 'alert' : 'status';
       pushToast(failure({ kind, title: `Failure ${kind}` }));
       const view = render(<ToastHost />);
-      const role = toasts(view.container)[0]?.getAttribute('role');
-      if (role !== expected) wrong.push(`${kind} (${tone}): role=${role}, expected ${expected}`);
+      const region = toasts(view.container)[0]?.closest('.le-toast-host__region');
+      const role = region?.getAttribute('role');
+      if (role !== expected) wrong.push(`${kind} (${tone}): region role=${role}, expected ${expected}`);
+      const live = region?.getAttribute('aria-live');
+      const politeness = expected === 'alert' ? 'assertive' : 'polite';
+      if (live !== politeness) wrong.push(`${kind} (${tone}): aria-live=${live}, expected ${politeness}`);
       view.unmount();
     }
     expect(wrong).toEqual([]);
@@ -385,13 +450,30 @@ describe('every kind announces at the urgency its tone declares (R3, AC3 6b484b8
     expect([...tones].some((tone) => tone !== 'warn' && tone !== 'crit')).toBe(true);
   });
 
-  it('puts no live-region attribute on any toast’s wrapper either', () => {
-    // D3 takes `aria-live` off the host. A wrapper div between the host and
-    // the toast carrying one nests the live regions just the same.
+  it('puts the live-region attribute on the two regions and nowhere else', () => {
+    // The blanket sweep this used to run — "no `[aria-live]` anywhere under the
+    // host" — became false the moment AC1 put two of them there on purpose.
+    // It is narrowed rather than removed, because what it was actually guarding
+    // is still live: a THIRD live region, or one on a wrapper between a region
+    // and its toast, nests them exactly as badly as one on the root did. The
+    // sweep is now over the two regions the criterion names.
     pushToast(failure());
+    pushToast({ tone: 'ok', title: 'Saved' });
     const { container } = render(<ToastHost />);
-    const live = container.querySelectorAll('[aria-live]');
-    expect([...live].map((node) => node.className)).toEqual([]);
+    const live = [...container.querySelectorAll<HTMLElement>('[aria-live]')];
+    expect(
+      live.map((node) => node.className),
+      'a live region appeared somewhere other than the two the host pre-mounts',
+    ).toEqual(['le-toast-host__region le-toast-host__region--polite', 'le-toast-host__region le-toast-host__region--assertive']);
+    // And nothing inside either of them announces on its own account.
+    for (const region of live) {
+      expect(
+        [...region.querySelectorAll('[aria-live], [role="status"], [role="alert"]')].map(
+          (node) => node.className,
+        ),
+        'a live region is nested inside a live region',
+      ).toEqual([]);
+    }
   });
 
   it('dismisses the toast focus is inside when Escape comes from its action', () => {
@@ -404,7 +486,10 @@ describe('every kind announces at the urgency its tone declares (R3, AC3 6b484b8
     const action = container.querySelector<HTMLButtonElement>('.le-toast__action')!;
     act(() => action.focus());
     fireEvent.keyDown(action, { key: 'Escape' });
-    expect(toasts(container)).toHaveLength(0);
+    // The queue is the statement about the dismissal; the node leaves one exit
+    // step later (AC6) and this case has no fake timers, so the DOM half is
+    // asserted where the exit is driven — `toastAnnounce.test.tsx`.
+    expect(getSnapshot(), 'Escape from the action button dismissed nothing').toHaveLength(0);
   });
 });
 

@@ -95,10 +95,20 @@ export interface ClassifyOptions {
   actions?: Partial<Record<ToastActionName, (() => void | Promise<unknown>) | undefined>>;
 }
 
-/** How long a toast of each tone stays, when it has no remedy to withdraw. */
+/**
+ * How long a toast of each tone stays, when it has no remedy to withdraw.
+ *
+ * The two loud tones carry no number at all: an error or a warning waits to be
+ * dismissed, and a confirmation or an information notice leaves on its own.
+ * `warn` held 7000 until lor-what-new-133 and that was the same failure as
+ * 3000 with a longer fuse — the operator does not control when they look, and
+ * a warning that has withdrawn itself is indistinguishable from one that was
+ * never raised. The two calm tones keep their numbers, which is what makes
+ * sticky a decision about severity rather than the table's default.
+ */
 const TONE_DURATION_MS: Readonly<Record<ToastTone, number | undefined>> = {
   crit: undefined,
-  warn: 7000,
+  warn: undefined,
   neutral: 5000,
   ok: 4000,
 };
